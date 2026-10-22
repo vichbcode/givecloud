@@ -8,7 +8,7 @@
   'use strict';
 
   const API = (window.GIVECLOUD_CONFIG && window.GIVECLOUD_CONFIG.API_BASE) || '';
-  // Limite d'upload : récupérée sur /api/health au démarrage (1 Go via R2).
+  // Limite d'upload : récupérée sur /api/health au démarrage (1 Go par défaut).
   let MAX_OCTETS = 1024 * 1024 * 1024;
 
   // ── État de l'application ──
@@ -213,6 +213,18 @@
       remplissage.classList.toggle('plein', q.pourcentage >= 95);
       barre.setAttribute('aria-valuenow', String(q.pourcentage));
       $('jauge-detail').textContent = formaterTaille(q.utiliseOctets) + ' / ' + formaterTaille(q.quotaOctets);
+      // Espace réellement disponible sur le disque (c'est le disque qui limite).
+      const detailDisque = $('jauge-disque');
+      if (detailDisque) {
+        if (q.disque) {
+          detailDisque.textContent = 'Reste : ' + formaterTaille(q.restantOctets !== undefined
+            ? q.restantOctets
+            : q.disque.libreOctets) + ' libres sur le disque';
+          detailDisque.title = q.disque.racine;
+        } else {
+          detailDisque.textContent = 'Disque de stockage indisponible';
+        }
+      }
     } catch { /* jauge inchangée */ }
   }
 
@@ -542,40 +554,75 @@
   }
 
   /**
-   * Envoi en 3 temps : 1) le serveur autorise (URL R2 pré-signée),
-   * 2) le navigateur envoie les octets DIRECTEMENT à R2 (avec progression),
-   * 3) le serveur clôture et crée l'entrée. Aucun octet ne passe par Vercel.
+   * Envoi en 3 temps :
+   * 1) le serveur ouvre une session d'envoi et prépare un fichier sur le disque,
+   * 2) le navigateur envoie les octets (avec progression) vers le serveur,
+   *    qui les écrit DIRECTEMENT sur le disque,
+   * 3) le serveur clôture : le fichier temporaire devient définitif.
    */
   async function envoyerUnFichier(f) {
     const autorisation = await api('/api/files/upload', {
       method: 'POST',
       body: { nom: f.name, chemin: etat.chemin, taille: f.size, type: f.type }
     });
-    await envoyerVersR2(autorisation.uploadUrl, f);
+    await envoyerVersDisque(autorisation.uploadUrl, f);
     await api('/api/files/finalize', {
       method: 'POST',
-      body: { cle: autorisation.cle, nom: f.name, chemin: etat.chemin, type: f.type }
+      body: { cle: autorisation.cle, token: autorisation.token }
     });
   }
 
-  function envoyerVersR2(url, f) {
+  // Taille d'un morceau d'envoi. Cloudflare (plans Free/Pro/Business) refuse
+  // les requêtes de plus de 100 Mo : on découpe donc systématiquement.
+  // 32 Mo = marge confortable, et un envoi interrompu ne perd que 32 Mo.
+  const TAILLE_MORCEAU = 32 * 1024 * 1024;
+
+  /**
+   * Envoie le fichier sur le disque, morceau par morceau.
+   * Chaque morceau est une requête PUT avec un en-tête Content-Range :
+   * le serveur les écrit à la suite, dans l'ordre, sur le disque.
+   */
+  function envoyerVersDisque(url, f) {
+    const total = f.size;
+    const morceaux = [];
+    for (let debut = 0; debut < total; debut += TAILLE_MORCEAU) {
+      morceaux.push({ debut, fin: Math.min(debut + TAILLE_MORCEAU, total) });
+    }
+    if (!morceaux.length) morceaux.push({ debut: 0, fin: 0 });
+    let envoyes = 0;
+    return morceaux.reduce(function (chaine, morceau) {
+      return chaine.then(function () {
+        return putMorceau(url, f.slice(morceau.debut, morceau.fin), morceau.debut, total, f)
+          .then(function () {
+            envoyes += morceau.fin - morceau.debut;
+            if (zoneDepot) {
+              zoneDepot.textContent = 'Écriture de ' + f.name + ' sur le disque… '
+                + Math.round((envoyes / total) * 100) + '%';
+            }
+          });
+      });
+    }, Promise.resolve());
+  }
+
+  function putMorceau(url, morceau, debut, total, f) {
     return new Promise(function (resolve, reject) {
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', url);
-      if (f.type) xhr.setRequestHeader('Content-Type', f.type);
-      xhr.upload.addEventListener('progress', function (e) {
-        if (e.lengthComputable && zoneDepot) {
-          zoneDepot.textContent = 'Envoi de ' + f.name + '… ' + Math.round((e.loaded / e.total) * 100) + '%';
-        }
-      });
+      // La session passe par le cookie HttpOnly : on reste sur la même origine.
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
+      xhr.setRequestHeader('Content-Range', 'bytes ' + debut + '-' + (debut + morceau.size - 1) + '/' + total);
       xhr.addEventListener('load', function () {
         if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error('Échec de l\'envoi vers le stockage (' + xhr.status + ').'));
+        else reject(new Error("Échec de l'écriture sur le disque (" + xhr.status + ")."));
       });
       xhr.addEventListener('error', function () {
         reject(new Error('Erreur réseau lors de l\'envoi de ' + f.name));
       });
-      xhr.send(f);
+      xhr.addEventListener('abort', function () {
+        reject(new Error('Envoi interrompu (' + f.name + ')'));
+      });
+      xhr.send(morceau);
     });
   }
 
@@ -1073,15 +1120,16 @@
     try {
       const me = await api('/api/auth/me');
       etat.moi = me;
-      $('param-email').value = me.email;
+      $('param-email').value = me.identifiant || me.email || '';
       const quota = etat.quota || await api('/api/quota');
       etat.quota = quota;
       const ul = $('meta-compte');
       vider(ul);
       [
         ['Compte créé le', formaterDate(me.createdAt)],
-        ['E-mail', me.email],
-        ['Espace utilisé', formaterTaille(quota.utiliseOctets) + ' / ' + formaterTaille(quota.quotaOctets) + ' (' + quota.pourcentage + ' %)']
+        ['Identifiant', me.identifiant || me.email || '—'],
+        ['Espace utilisé', formaterTaille(quota.utiliseOctets) + ' / ' + formaterTaille(quota.quotaOctets) + ' (' + quota.pourcentage + ' %)'],
+        ['Reste sur le disque', quota.disque ? formaterTaille(quota.restantOctets) + ' (' + quota.disque.racine + ')' : 'disque indisponible']
       ].forEach(function (paire) {
         const li = document.createElement('li');
         const fort = document.createElement('strong');
@@ -1096,12 +1144,12 @@
   }
 
   $('btn-maj-email').addEventListener('click', async function () {
-    const email = $('param-email').value.trim();
-    if (!email) return;
+    const identifiant = $('param-email').value.trim();
+    if (!identifiant) return;
     try {
-      const r = await api('/api/auth/me', { method: 'PATCH', body: { email: email } });
-      window.GC_toast('E-mail mis à jour.', 'succes');
-      $('email-user').textContent = r.email;
+      const r = await api('/api/auth/me', { method: 'PATCH', body: { identifiant: identifiant } });
+      window.GC_toast('Identifiant mis à jour.', 'succes');
+      $('email-user').textContent = r.identifiant;
       chargerParametres();
     } catch (err) {
       window.GC_toast(err.message, 'erreur');
@@ -1216,7 +1264,7 @@
     try {
       const me = await api('/api/auth/me');
       etat.moi = me;
-      $('email-user').textContent = me.email;
+      $('email-user').textContent = me.identifiant || me.email || '';
     } catch { /* redirection login déjà lancée */ }
     rendreFilAriane();
     activerVue('fichiers');

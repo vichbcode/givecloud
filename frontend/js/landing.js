@@ -60,8 +60,8 @@
       if (barreProgression) barreProgression.setAttribute('aria-valuenow', String(Math.round(progres)));
       if (progres >= 100) {
         clearInterval(minuteur);
-        statut.textContent = '// démo terminée — crée un compte pour un vrai dépôt';
-        if (window.GC_toast) window.GC_toast('Ceci est une démonstration. Crée un compte pour envoyer de vrais fichiers !', 'succes');
+        statut.textContent = '// démo terminée — connecte-toi pour un vrai dépôt';
+        if (window.GC_toast) window.GC_toast('Ceci est une démonstration. Connecte-toi pour envoyer de vrais fichiers !', 'succes');
       }
     }, 160);
   }

@@ -36,3 +36,17 @@ Thumbs.db
 
 # Vercel (lien local au projet, jamais commité)
 .vercel/
+
+# ─────────────────────────────────────────────
+# Données locales de l'auto-hébergage
+# ─────────────────────────────────────────────
+# Les fichiers stockés (le HDD) et la base SQLite ne sont JAMAIS versionnés.
+stockage/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Ancien outillage Cloudflare (D1 / R2) — conservé pour la migration
+scripts/legacy/*.env
+scripts/legacy/donnees/

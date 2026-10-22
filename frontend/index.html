@@ -30,7 +30,7 @@
       <div class="nav-actions">
         <button class="bascule-theme" id="btn-theme" type="button" aria-label="Basculer le mode sombre">:thème:</button>
         <a class="btn btn-contour btn-petit" href="login.html">Se connecter</a>
-        <a class="btn btn-bleu btn-petit" href="login.html?mode=inscription">Commencer</a>
+        <a class="btn btn-bleu btn-petit" href="app.html">Mon espace</a>
         <button class="nav-burger" id="btn-burger" type="button" aria-label="Ouvrir le menu" aria-expanded="false">☰</button>
       </div>
     </div>
@@ -39,28 +39,28 @@
     <a href="#fonctionnalites">Fonctionnalités</a>
     <a href="#applications">Applications</a>
     <a href="#faq">FAQ</a>
-    <a href="#tarifs">Tarifs</a>
+    <a href="#materiel">Mon matériel</a>
     <a href="login.html">Se connecter</a>
-    <a href="login.html?mode=inscription"><strong>Commencer</strong></a>
+    <a href="app.html"><strong>Mon espace</strong></a>
   </div>
 
   <main>
     <!-- ═════════ Hero plein écran ═════════ -->
     <section class="hero">
       <div class="conteneur">
-        <p class="label-mono">// cloud de fichiers · multi-utilisateurs · gratuit</p>
+        <p class="label-mono">// cloud personnel · auto-hébergé · sur ton disque</p>
         <h1 class="hero-titre">
-          Le Cloud<br>
-          <span class="ligne2">Qui Se Donne</span><br>
-          À Tous
+          Ton Cloud<br>
+          <span class="ligne2">Sur Ton</span><br>
+          Disque
         </h1>
         <p class="hero-sous">
-          Envoie, organise et partage tes fichiers depuis n'importe où.
-          Pas d'application à installer, pas de carte bancaire. Un navigateur suffit.
+          Tes fichiers, sur TON disque dur. Tu déposes depuis n'importe où —
+          même en voyage — et ils arrivent chez toi, sur ton propre matériel.
         </p>
         <div class="hero-ctas">
-          <a class="btn btn-bleu" href="login.html?mode=inscription">Créer mon espace</a>
-          <a class="btn btn-contour" href="login.html">Se connecter</a>
+          <a class="btn btn-bleu" href="login.html">Se connecter</a>
+          <a class="btn btn-contour" href="#materiel">Comment ça marche</a>
         </div>
 
         <!-- Carte façon terminal avec onglets :Web: :Mobile: et démo upload -->
@@ -111,7 +111,7 @@
           <article class="carte-feature reveler">
             <span class="num">#1</span>
             <h3>Envoyer</h3>
-            <p>Glisse, dépose, c'est parti. Envoi direct au stockage, barre de progression en temps réel, jusqu'à 1 Go par fichier.</p>
+            <p>Glisse, dépose, c'est parti. Les octets sont écrits directement sur ton disque, barre de progression en temps réel, jusqu'à 1 Go par fichier.</p>
             <div class="illu" aria-hidden="true">
               <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 17V5m0 0l-5 5m5-5l5 5"/><path d="M4 19h16"/></svg>
             </div>
@@ -156,7 +156,7 @@
           <article class="carte-feature reveler">
             <span class="num">#6</span>
             <h3>Sauvegarder</h3>
-            <p>Jauge de quota visible, corbeille 30 jours, rien ne disparaît à l'accident.</p>
+            <p>Jauge de stockage réelle (la place qui reste sur ton disque), corbeille 30 jours, rien ne disparaît à l'accident.</p>
             <div class="illu" aria-hidden="true">
               <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
             </div>
@@ -199,86 +199,66 @@
         <div class="faq-liste">
           <details class="faq-item reveler">
             <summary>Comment ça marche ?</summary>
-            <div class="reponse">Tu crées un compte, tu déposes tes fichiers, ils sont stockés dans un espace chiffré en transit. Un petit serveur (API Vercel) s'occupe de l'authentification et de la validation, et les fichiers partent directement vers le stockage objet Cloudflare R2. Toi, tu vois juste une liste de fichiers.</div>
+            <div class="reponse">Un petit serveur tourne chez toi (un Raspberry Pi, un NAS ou un PC) avec ton disque dur branché. Il sert l'interface et écrit les fichiers directement sur le disque. Un tunnel Cloudflare rend le tout accessible depuis l'extérieur, sans ouvrir un seul port sur ta box.</div>
           </details>
           <details class="faq-item reveler">
-            <summary>C'est gratuit ?</summary>
-            <div class="reponse">Oui, l'offre Gratuit donne 100 Mo de stockage, des dossiers, du partage et la corbeille. Les offres Plus, Super et Ultra agrandissent le quota. Aucune carte bancaire n'est demandée pour commencer.</div>
+            <summary>Où sont mes données ?</summary>
+            <div class="reponse">Uniquement sur ton disque dur. Aucune copie chez un tiers, aucun fournisseur de stockage, aucune base de données dans le cloud : les métadonnées tiennent dans un fichier SQLite posé sur ta machine. Si tu débranches le disque, l'app te le dit et refuse les envois plutôt que d'écrire ailleurs.</div>
           </details>
           <details class="faq-item reveler">
             <summary>Mes données sont-elles sûres ?</summary>
-            <div class="reponse">Les mots de passe sont hachés (PBKDF2, sel unique), les sessions vivent en cookie HttpOnly sécurisé, et chaque requête vérifie que le fichier t'appartient bien. Le stockage est chez Cloudflare R2 (chiffrement en transit et au repos), protégé par leur infrastructure ; le service ne lit jamais tes mots de passe en clair.</div>
+            <div class="reponse">Les mots de passe sont hachés (PBKDF2, sel unique) et ne sont jamais stockés en clair. Les sessions vivent dans un cookie HttpOnly, chaque requête revérifie que le fichier t'appartient, et le HTTPS du tunnel chiffre le transit. Le serveur ne lit jamais tes mots de passe.</div>
           </details>
           <details class="faq-item reveler">
             <summary>Quelle taille de fichier maximum ?</summary>
-            <div class="reponse">1 Go par fichier (limite technique de stockage objet). La limite est vérifiée côté navigateur pour l'expérience, et côté serveur pour la sécurité — contourner le front ne sert à rien.</div>
+            <div class="reponse">1 Go par fichier (réglable). La limite est vérifiée côté navigateur pour l'expérience, et côté serveur pour la sécurité — contourner le front ne sert à rien. Au-delà, il suffit d'augmenter la variable MAX_FICHIER_MO.</div>
           </details>
           <details class="faq-item reveler">
             <summary>Que se passe-t-il si je supprime un fichier ?</summary>
-            <div class="reponse">Il part en corbeille pendant 30 jours : tu peux le restaurer à tout moment. Après 30 jours, il est définitivement purgé. Les liens de partage associés meurent avec lui.</div>
+            <div class="reponse">Il part en corbeille pendant 30 jours : tu peux le restaurer à tout moment. Après 30 jours, il est définitivement purgé du disque. Les liens de partage associés meurent avec lui.</div>
+          </details>
+          <details class="faq-item reveler">
+            <summary>Et si je voyage ?</summary>
+            <div class="reponse">Tant que le serveur tourne chez toi, tu déposes tes fichiers depuis n'importe où dans le monde : ils arrivent sur ton disque. Le débit dépend de ta connexion et du tunnel, pas du logiciel.</div>
           </details>
         </div>
       </div>
     </section>
 
-    <!-- ═════════ Tarifs ═════════ -->
-    <section class="section section-alt" id="tarifs">
+    <!-- ═════════ Matériel ═════════ -->
+    <section class="section section-alt" id="materiel">
       <div class="conteneur">
-        <p class="label-mono reveler">// tarifs</p>
-        <h2 class="reveler" style="font-size:clamp(1.9rem,4.5vw,3rem)">Le cloud de tout le monde,<br>au prix juste.</h2>
+        <p class="label-mono reveler">// mon matériel</p>
+        <h2 class="reveler" style="font-size:clamp(1.9rem,4.5vw,3rem)">Ton stockage, c'est ton disque.<br>Point final.</h2>
         <div class="grille-tarifs" style="margin-top:3rem">
 
-          <article class="carte-tarif reveler">
-            <h3>Gratuit</h3>
-            <p class="prix">0 €<span>/mois</span></p>
-            <ul>
-              <li>100 Mo de stockage</li>
-              <li>Dossiers illimités</li>
-              <li>Partage par lien</li>
-              <li>Corbeille 30 jours</li>
-            </ul>
-            <a class="btn btn-contour" href="login.html?mode=inscription">Commencer</a>
-          </article>
-
           <article class="carte-tarif populaire reveler">
-            <span class="badge-populaire">// most popular</span>
-            <h3>Plus</h3>
-            <p class="prix">3 €<span>/mois</span></p>
+            <span class="badge-populaire">// ta capacité</span>
+            <h3>Ton disque</h3>
+            <p class="prix">320 Go<span>et plus</span></p>
             <ul>
-              <li>5 Go de stockage</li>
-              <li>Tout le plan Gratuit</li>
-              <li>Liens de partage longue durée</li>
-              <li>Support prioritaire</li>
+              <li>La place réelle de ton disque, mesurée en direct</li>
+              <li>Aucune limite artificiale (le disque est la limite)</li>
+              <li>La jauge affiche le reste, à chaque connexion</li>
+              <li>Aucun abonnement, aucun fournisseur externe</li>
             </ul>
-            <a class="btn btn-bleu" href="login.html?mode=inscription">Choisir Plus</a>
+            <a class="btn btn-bleu" href="login.html">Se connecter</a>
           </article>
 
           <article class="carte-tarif reveler">
-            <h3>Super</h3>
-            <p class="prix">7 €<span>/mois</span></p>
+            <h3>Le serveur</h3>
+            <p class="prix">25 €<span>une fois</span></p>
             <ul>
-              <li>20 Go de stockage</li>
-              <li>Tout le plan Plus</li>
-              <li>5 comptes familiaux</li>
-              <li>Historique de versions</li>
+              <li>Raspberry Pi (ou un vieux PC / un NAS)</li>
+              <li>2,5 W de consommation : ~1 €/mois</li>
+              <li>Tunnel Cloudflare : HTTPS, 0 €</li>
+              <li>Tout le code est sur ta machine</li>
             </ul>
-            <a class="btn btn-contour" href="login.html?mode=inscription">Choisir Super</a>
-          </article>
-
-          <article class="carte-tarif reveler">
-            <h3>Ultra</h3>
-            <p class="prix">15 €<span>/mois</span></p>
-            <ul>
-              <li>100 Go de stockage</li>
-              <li>Tout le plan Super</li>
-              <li>Accès API illimité</li>
-              <li>Assistance dédiée</li>
-            </ul>
-            <a class="btn btn-contour" href="login.html?mode=inscription">Choisir Ultra</a>
+            <a class="btn btn-contour" href="#guide">Le guide</a>
           </article>
 
         </div>
-        <p class="label-mono reveler" style="text-align:center; margin-top:1.5rem; color:var(--muted)">// les quotas de cette page vitrine sont illustratifs</p>
+        <p class="label-mono reveler" style="text-align:center; margin-top:1.5rem; color:var(--muted)">// la capacité affichée dans l'app vient de ton disque, pas d'un tableau de tarifs</p>
       </div>
     </section>
 
@@ -288,11 +268,11 @@
         <p class="label-mono reveler">// guide</p>
         <h2 class="reveler" style="font-size:clamp(1.9rem,4.5vw,2.6rem)">Prêt en 3 étapes</h2>
         <ol class="reveler" style="color:var(--muted); font-size:1.05rem; display:grid; gap:.8rem; padding-left:1.2rem">
-          <li><strong style="color:var(--fg)">Crée ton compte</strong> — e-mail et mot de passe, c'est tout.</li>
-          <li><strong style="color:var(--fg)">Dépose tes fichiers</strong> — glisser-déposer ou bouton, jusqu'à 1 Go par fichier.</li>
-          <li><strong style="color:var(--fg)">Partage un lien</strong> — expiration au choix, révocable à tout moment.</li>
+          <li><strong style="color:var(--fg)">Branche ton disque</strong> — sur le mini-serveur qui t'attend chez toi (un boîtier USB-SATA et un hub alimenté suffisent).</li>
+          <li><strong style="color:var(--fg)">Lance le serveur</strong> — une commande. Le compte unique est créé, la jauge affiche la place restante.</li>
+          <li><strong style="color:var(--fg)">Ouvre le tunnel</strong> — Cloudflare Tunnel te donne une adresse HTTPS, accessible depuis n'importe où, sans ouvrir de port.</li>
         </ol>
-        <p style="margin-top:1.6rem"><a class="btn btn-bleu reveler" href="login.html?mode=inscription">Créer mon espace maintenant</a></p>
+        <p style="margin-top:1.6rem"><a class="btn btn-bleu reveler" href="login.html">Ouvrir mon espace</a></p>
       </div>
     </section>
   </main>
@@ -300,12 +280,12 @@
   <!-- ═════════ Footer imposant ═════════ -->
   <footer class="footer">
     <div class="conteneur">
-      <p class="footer-slogan">Le Cloud<br>de tout le monde.</p>
+      <p class="footer-slogan">Ton Cloud.<br>Ton disque.</p>
       <div class="footer-cols">
         <div>
           <h4>Produit</h4>
           <a href="#fonctionnalites">Fonctionnalités</a>
-          <a href="#tarifs">Tarifs</a>
+          <a href="#materiel">Mon matériel</a>
           <a href="#applications">Applications</a>
           <a href="app.html">Ouvrir l'app</a>
         </div>
@@ -314,7 +294,6 @@
           <a href="#faq">FAQ</a>
           <a href="#guide">Guide de démarrage</a>
           <a href="login.html">Se connecter</a>
-          <a href="login.html?mode=inscription">Créer un compte</a>
         </div>
         <div>
           <h4>Sécurité</h4>
@@ -330,7 +309,7 @@
       </div>
       <div class="footer-bas">
         <span>© 2026 GiveCloud</span>
-        <span>Le Cloud de tout le monde.</span>
+        <span>Auto-hébergé. Tes fichiers chez toi.</span>
       </div>
     </div>
   </footer>

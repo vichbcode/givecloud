@@ -48,10 +48,11 @@
       <div class="sidebar-bas">
         <div class="jauge-quota">
           <div class="titre">// stockage</div>
-          <div class="jauge-barre" role="progressbar" aria-label="Quota de stockage utilisé" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="jauge-barre" role="progressbar" aria-label="Espace disque utilisé" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div id="jauge-remplissage"></div>
           </div>
           <div class="detail" id="jauge-detail">—</div>
+          <div class="detail" id="jauge-disque">—</div>
         </div>
         <div>
           <div class="sidebar-user" id="email-user">…</div>
@@ -111,10 +112,10 @@
               <p class="label-mono">// profil</p>
               <h2 style="font-size:1.35rem">Mes informations</h2>
               <div class="champ">
-                <label for="param-email">Adresse e-mail</label>
-                <input type="email" id="param-email" autocomplete="email" maxlength="254">
+                <label for="param-email">Identifiant de connexion</label>
+                <input type="text" id="param-email" autocomplete="username" maxlength="64" autocapitalize="none" spellcheck="false">
               </div>
-              <button class="btn btn-bleu btn-petit" type="button" id="btn-maj-email">Enregistrer l'e-mail</button>
+              <button class="btn btn-bleu btn-petit" type="button" id="btn-maj-email">Enregistrer l'identifiant</button>
 
               <hr class="sep-param">
 

@@ -1,0 +1,26 @@
+{
+  "name": "givecloud",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GiveCloud — cloud personnel auto-hébergé : SQLite local + fichiers sur votre disque dur",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node scripts/test-e2e.mjs",
+    "migrate": "node scripts/migrer-depuis-cloudflare.js",
+    "disques": "node scripts/infos-disques.mjs"
+  },
+  "keywords": [
+    "cloud",
+    "auto-hébergé",
+    "sqlite",
+    "stockage-local",
+    "cloudflare-tunnel"
+  ],
+  "license": "MIT"
+}

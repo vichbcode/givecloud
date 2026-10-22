@@ -1,284 +1,394 @@
-# GiveCloud
+# GiveCloud — cloud personnel auto-hébergé
 
-Un cloud de stockage multi-utilisateurs. Front 100 % statique (HTML/CSS/JS vanilla),
-API sécurisée en **fonction serverless Vercel**, métadonnées en **Cloudflare D1** (base
-SQL), fichiers en **Cloudflare R2** (stockage objet S3, egress gratuit). Couleur
-principale : le bleu électrique `#0000f2`.
+Tes fichiers, **sur ton disque dur**, accessibles depuis n'importe où.
 
-```
-                    ┌──► Vercel (front statique + API serverless : auth, métadonnées)
-Navigateur ─────────┤
-                    └──► Cloudflare R2 (upload / téléchargement DIRECT, URL signées)
-
-Vercel (API) ───► Cloudflare D1 (SQL : users, files, shares)
-```
-
-**Pourquoi cette architecture ?**
-1. Les identifiants R2/D1 ont un accès complet aux données : ils vivent uniquement dans
-   les variables d'environnement Vercel, jamais dans le front (code source, onglet Réseau).
-2. Le hachage de mot de passe (PBKDF2-SHA256, 210 000 itérations), le rate limiting et la
-   validation serveur exigent du CPU. L'API reste donc sur **Vercel** (Node) : les
-   Cloudflare Workers gratuits plafonnent à **10 ms de CPU** par requête, ce qui casserait
-   l'authentification.
-3. Les octets des fichiers ne transitent **jamais** par Vercel : le serveur signe une URL,
-   le navigateur envoie/lit directement sur R2. Pas de limite de taille serverless, pas de
-   bande passante consommée.
+- **Aucune base de données externe** : un fichier SQLite sur la machine.
+- **Aucun stockage objet externe** : les octets sont écrits **directement sur le disque**.
+- **Aucune dépendance npm** : uniquement Node.js ≥ 22.5 (`node:sqlite` + `node:http`).
+- Un **compte unique**, un mot de passe haché (PBKDF2), sessions révocables.
+- Accès distant via **Cloudflare Tunnel** (gratuit, sans ouvrir de port).
 
 ---
 
-## Arborescence
+## 1. Ce qu'il faut
 
-```
-GiveCloud/
-├── .gitignore                 # exclut tous les secrets
-├── README.md                  # ce guide
-├── vercel.json                # config Vercel (statique frontend/ + fonction api/ + en-têtes)
-├── db/
-│   └── schema.sql             # schéma D1 (tables users, files, shares + index)
-├── api/
-│   └── index.js               # fonction serverless : adapte req/res → lib/app.js
-├── lib/
-│   ├── app.js                 # TOUTE l'API : auth, fichiers, dossiers, corbeille, partages
-│   ├── db.js                  # client D1 (API REST) + ORM + requêtes métier
-│   └── r2.js                  # signature SigV4 R2 (URLs pré-signées, sans npm)
-├── frontend/                  # front statique servi par Vercel
-│   ├── index.html             # page vitrine
-│   ├── login.html             # connexion / inscription
-│   ├── app.html               # le cloud (sidebar bleue, fichiers, quota)
-│   ├── css/
-│   │   └── style.css          # design system bleu, mode sombre, responsive
-│   └── js/
-│       ├── config.js          # URL de l'API (vide = même origine)
-│       ├── theme.js           # apparence (clair/sombre, accent, arrondis, fond) + toasts
-│       ├── lecteur.js         # lecteur média type VLC (vidéo/audio, sous-titres, ffmpeg.wasm)
-│       ├── landing.js         # animations vitrine, onglets, thème
-│       ├── auth.js            # page login
-│       └── app.js             # logique du cloud (upload direct R2, liste, dossiers, visionneuse…)
-└── worker/                    # ANCIENNE version Cloudflare Workers (Airtable) — obsolète, conservée pour référence
-    ├── wrangler.toml
-    └── src/index.js
-```
+| Côté | Prérequis |
+|---|---|
+| Serveur | Raspberry Pi Zero 2 W / 3 / 4 (ou n'importe quelle machine Linux/Windows sous Node ≥ 22.5) |
+| Stockage | Un disque dur branché (USB-SATA) → `STOCKAGE_RACINE` |
+| Base | Un fichier `.db` sur le disque **local** (jamais sur le HDD en exFAT/FAT32) |
+| Outside | Un nom de domaine chez Cloudflare + `cloudflared` (tunnel HTTPS) |
 
-> **Hébergement** : déploiement **GitHub (code) + Vercel (site + API) + Cloudflare (D1 + R2)**.
-> Le dossier `worker/` est l'ancienne implémentation (Airtable) — plus synchronisée, à ignorer.
+> **Pourquoi la base n'est pas sur le HDD ?** exFAT et FAT32 ne verrouillent pas
+> correctement SQLite → risque de corruption. Le HDD ne porte que les **fichiers**.
 
 ---
 
-## Chiffres Cloudflare / Vercel à connaître (plans gratuits, oct. 2026)
+## 1 bis. Quel matériel ?
 
-| Service | Limite | Conséquence dans GiveCloud |
+Le choix retenu est le **Raspberry Pi Zero 2 W** (le moins cher, suffisant pour un
+compte et un tunnel). Les alternatives sont en fin de section.
+
+### Liste d'achat (Pi Zero 2 W)
+
+| Article | Prix | Rôle |
 |---|---|---|
-| **R2** — stockage | **10 Go** gratuits puis 0,015 $/Go/mois | Les fichiers vivent ici. Au-delà de 10 Go, facturation à l'usage réel. |
-| **R2** — egress | **0 $** (gratuit, toujours) | Téléchargement/streaming illimité en coût — c'est l'avantage clé vs Drive/S3. |
-| **R2** — opérations | **1 M Class A** (écritures) + **10 M Class B** (lectures)/mois | Très large pour un usage perso/associatif. |
-| **D1** — stockage | **5 Go** | Les métadonnées (noms, chemins, tailles) sont minuscules : jamais un problème. |
-| **D1** — débit | **5 M lignes lues/jour**, **100 k lignes écrites/jour** | Suffisant pour des milliers d'utilisateurs. |
-| **Vercel** — fonctions | Hobby : durée limitée, corps de requête ~4,5 Mo | **Aucun octet de fichier n'y passe** (upload direct R2) ⇒ la limite ne s'applique pas. |
-| **Cloudflare Workers** | **10 ms CPU** (gratuit) | L'API n'y tourne **pas** (PBKDF2 trop coûteux) — Vercel uniquement. |
+| **Pi Zero 2 W** (sans headers) | 16–20 € | le serveur |
+| **Hub USB 2.0 OTG alimenté** — prise **micro-USB OTG mâle** côté Pi, entrée 5 V, 3–4 ports USB-A, **bloc 5 V/3 A fourni** | 12–16 € | alimente le Pi **et** le disque, ajoute les ports USB |
+| **Adaptateur USB → Ethernet RTL8153** (10/100) | 9–11 € | le réseau — *inutile si Wi-Fi* |
+| **Câble/boîtier USB-SATA 2,5"** (ASM1153E ou JMS578) | 9–12 € | branche le HDD |
+| **microSD 32 Go A2** (SanDisk Ultra, Samsung EVO) | 6–7 € | le système |
+| **Chargeur 5 V / 3 A** + câble **USB-C → micro-USB** court et épais | 0–8 € | l'alimentation |
+| **Total** | **~55–70 €** avec Ethernet · **~45–55 €** en Wi-Fi | |
 
-> **Quota par utilisateur** : `20480 Mo` (20 Go) par défaut, **fichier max 1 Go**.
-> Ce sont des conventions appliquées par le serveur (compteur en base D1) ; le stockage
-> physique réel est celui de R2, partagé par tous les comptes.
+Pas de boîtier obligatoire. Un petit dissipateur (3 €) est un plus, pas une nécessité.
 
----
+### Les pièges à éviter
 
-# GUIDE PAS À PAS — ce que TU dois faire à la main
+| À ne pas acheter | Pourquoi |
+|---|---|
+| Dongle **Ethernet + hub combiné** type Adafruit 2992 | en rupture, **Ethernet incompatible Raspberry Pi OS Bookworm**, et **non alimenté** → le disque ne démarre pas |
+| Hub USB dont la prise amont est **USB-A** | il faut **micro-USB OTG mâle** pour entrer dans le port du Pi (sinon adaptateur OTG en plus) |
+| Adaptateur **USB 3.0** en pensant gagner en vitesse | le Zero 2 W n'a que de l'**USB 2.0** (~35 Mo/s) ; c'est compatible mais sans gain |
+| Chargeur **5 V / 1,1 A** (officiel Zero) | insuffisant avec le hub + le disque : prendre **5 V / 3 A** |
+| microSD « bas de gamme » sans classe A1/A2 | écritures lentes, usure rapide, boot long |
 
-## Étape 1 — R2 : le bucket de stockage + CORS
+### Câblage
 
-1. Crée un compte sur <https://dash.cloudflare.com/sign-up> (gratuit).
-2. Menu **R2** → **Create bucket**. Nom : `givecloud`. Région : *Automatic*.
-   - ⚠️ L'activation de R2 demande en général d'ajouter une **carte bancaire**.
-     Le plan gratuit couvre 10 Go : tant que tu restes dessous, **rien n'est débité**.
-3. Note ton **Account ID** : barre latérale → **R2** → *Account details* (ou dans l'URL du dashboard).
-4. **CORS** (indispensable : upload/lecture directe depuis le navigateur) : bucket
-   `givecloud` → onglet **Settings** → *CORS Policy* → **Add CORS policy** → colle :
+```
+Chargeur 5V/3A ──micro-USB──► Pi Zero 2 W [PWR]
+                                     │
+                                     │ micro-USB OTG
+                        ┌────────────┴──────────┐
+Bloc 5V/3A ──► HUB USB OTG ──┬── USB-A ──► Ethernet RTL8153 ──► box
+                              └── USB-A ──► câble SATA ──► HDD 2,5"
+```
 
-   ```json
-   [
-     {
-       "AllowedOrigins": ["https://ton-projet.vercel.app"],
-       "AllowedMethods": ["GET", "PUT", "HEAD"],
-       "AllowedHeaders": ["Content-Type"],
-       "ExposeHeaders": ["ETag"],
-       "MaxAgeSeconds": 3600
-     }
-   ]
-   ```
+**Deux alimentations, deux rôles** : le chargeur alimente le Pi, le bloc du hub
+alimente les périphériques (surtout le disque). Les masses sont communes, il n'y a
+pas de conflit. Certains hubs réalimentent aussi le Pi par l'OTG : dans ce cas,
+laisse le port `PWR` vide plutôt que de brancher les deux.
 
-   Remplace `ton-projet.vercel.app` par ton domaine final (tu peux aussi mettre `"*"`
-   pendant les tests, mais **restreins-le ensuite**).
+**Budget de courant** : Pi 400 mA (sur son chargeur) + côté hub : Ethernet 200 mA +
+hub 100 mA + HDD **900 mA au démarrage** ≈ **1,2 A en pointe**. Un bloc **5 V / 3 A**
+sur le hub laisse une marge confortable ; avec 1 A le disque décroche au spin-up
+(symptôme : il disparaît puis réapparaît dans `dmesg`).
 
-5. **Clé d'accès S3** (pour signer les URLs) : **R2** → **Manage R2 API Tokens** →
-   **Create API token** → nom `givecloud-api` → permissions **Object Read & Write** →
-   (optionnel) limite au bucket `givecloud` → **Create**.
-   **Copie immédiatement** : *Access Key ID* et *Secret Access Key* (affichés une seule fois).
+### 512 Mo de RAM → zram obligatoire
 
-## Étape 2 — D1 : la base de données
+Swap compressé en RAM, **sans écriture sur la µSD** :
 
-1. Menu **Workers & Pages** → onglet **D1** → **Create database**. Nom : `givecloud`.
-2. **Applique le schéma** (crée les tables). Deux options :
+```bash
+sudo apt install zram-tools
+sudo nano /etc/default/zramswap      # ALGO=zstd   SIZE=256
+sudo systemctl restart zramswap
+free -h
+```
 
-   **A. Tableau de bord** : ouvre la base → onglet **Console** → colle le contenu de
-   `db/schema.sql` puis exécute.
+Limite aussi la mémoire de Node dans le service : `--max-old-space-size=256` (voir §2.5).
 
-   **B. Ligne de commande** (recommandé) :
-   ```powershell
-   npx wrangler d1 execute givecloud --remote --file=./db/schema.sql
-   ```
+### Si le disque n'apparaît pas au premier boot
 
-3. Note le **Database ID** : base `givecloud` → visible dans *Settings* (UUID du type
-   `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+Certains ponts SATA gèrent mal l'UASP sur le Pi. Ajoute en fin de ligne de
+`/boot/firmware/cmdline.txt` :
 
-## Étape 3 — Token API Cloudflare (accès D1 depuis Vercel)
+```
+usb-storage.quirks=174c:55aa:u
+```
 
-L'API Vercel lit/écrit D1 via l'API REST Cloudflare ; il faut un token dédié.
+(`174c:55aa` = ASMedia ; adapte l'identifiant relevé avec `lsusb`), puis `sudo reboot`.
 
-1. <https://dash.cloudflare.com/profile/api-tokens> → **Create Token** → **Custom token**.
-2. **Permissions** → ajoute : **Account** → **D1** → **Edit**.
-3. **Account resources** → **Include** → **ton compte**.
-4. **Create Token** → copie la valeur (affichée une seule fois).
+### Alternatives
 
-## Étape 4 — Node.js, GitHub
-
-1. Installe **Node.js LTS** (≥ 20) : <https://nodejs.org> → version LTS. Vérifie :
-   ```powershell
-   node -v    # v20.x, v22.x ou v24.x
-   npm -v
-   ```
-2. Installe **Git** : <https://git-scm.com/download/win> (options par défaut).
-3. Sur GitHub : **+ → New repository** → nom `givecloud` → **Private** → **Create**.
-4. Depuis la racine du projet :
-   ```powershell
-   git remote add origin https://github.com/<ton-pseudo>/givecloud.git
-   git branch -M main
-   git push -u origin main
-   ```
-   **Si le push échoue** : crée un **Personal Access Token** GitHub (Settings → Developer
-   settings → Tokens) ou utilise **GitHub Desktop**.
-
-## Étape 5 — Vercel : import + variables d'environnement
-
-1. Compte sur <https://vercel.com> → **Continue with GitHub** (autorise le repo `givecloud`).
-2. **Add New… → Project** → importe `givecloud`.
-3. **Ne change rien** : Framework Preset **Other**, Build Command *(vide)*,
-   Output Directory `frontend` (déjà lu dans `vercel.json`).
-4. **AVANT de cliquer Deploy** → *Environment Variables* :
-
-   | Nom | Valeur | Où la trouver |
-   |---|---|---|
-   | `CLOUDFLARE_ACCOUNT_ID` | ton Account ID | étape 1.3 |
-   | `CLOUDFLARE_API_TOKEN` | token D1 Edit | étape 3 |
-   | `D1_DATABASE_ID` | UUID de la base | étape 2.3 |
-   | `R2_BUCKET` | `givecloud` | étape 1.2 |
-   | `R2_ACCESS_KEY_ID` | Access Key ID | étape 1.5 |
-   | `R2_SECRET_ACCESS_KEY` | Secret Access Key | étape 1.5 |
-   | `SESSION_SECRET` | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` | à générer |
-
-   *(Optionnelles : `R2_ACCOUNT_ID` si ton compte R2 diffère du compte Cloudflare,
-   `QUOTA_MO_DEFAULT` — quota par défaut en Mo.)*
-
-5. **Deploy**. **Si tout va bien** : ~30 s plus tard, ouvre
-   `https://ton-projet.vercel.app/api/health` → `{"ok":true,"service":"givecloud-api",...}`.
-   **Si « Configuration serveur incomplète »** : une variable manque → vérifie les noms
-   (majuscules), ajoute-la, puis **Redeploy**.
-
-## Étape 6 — Mise à jour automatique
-
-Chaque `git push` sur `main` redéploie le site **et** l'API. Front et API sont sur la
-**même origine** (`*.vercel.app`) → cookies `SameSite=Strict` OK, pas de CORS.
-**Si le front charge mais la page est vide** : F12 → *Console* → vérifie que
-`frontend/js/config.js` contient bien `API_BASE: ''`.
-
-**Domaine custom (optionnel)** : Vercel → Settings → Domains → ajoute ton domaine ;
-pense à **mettre à jour le CORS R2** avec ce nouveau domaine.
-
-## Étape 7 — Tests de sécurité à faire TOI-MÊME
-
-Ouvre les DevTools (F12) pendant tous les tests.
-
-1. **Anti-IDOR** : crée 2 comptes (A et B). En A, upload un fichier, note son ID
-   (`GET /api/files`). En B, ouvre `fetch('/api/files/<ID_A>/download')` dans la console
-   → **404/403**, jamais le fichier. Idem avec un lien de partage révoqué/supprimé.
-2. **Secrets absents du front** : onglets *Sources* + *Réseau* → aucun `r2.cloudflarestorage.com`
-   en tant qu'appel authentifié côté serveur, aucune clé, aucun token. Les URLs R2 visibles
-   sont **pré-signées et éphémères** (c'est normal et attendu).
-3. **Cookie HttpOnly** : *Application* → *Cookies* → `gc_session` doit être **HttpOnly** ✓,
-   **Secure** ✓, **SameSite=Strict**. `document.cookie` dans la console → chaîne vide.
-4. **Brute-force** : rate-limit 5 essais / 10 min sur login/register — échoue 6 fois →
-   `429 Trop de tentatives.` (message générique).
-5. **Upload dangereux** : `.exe`, `.bat`, `.ps1`, `.dll` → 415 bloqué côté front **et**
-   serveur. Le **code** (`.js`, `.py`, `.html`…) est autorisé : jamais exécuté
-   (téléchargement en `attachment`, aperçu sous CSP `sandbox`).
-6. **Taille** : un fichier > 1 Go → refusé. Vérifie aussi la validation serveur via `curl`.
-7. **Quota** : remplis jusqu'au quota ou modifie-le en base → l'API refuse (413/507).
-8. **XSS** : renomme un fichier `<img src=x onerror=alert(1)>` → affiché en texte brut.
-9. **HSTS / en-têtes** : `curl -I https://ton-projet.vercel.app/` →
-   `strict-transport-security`, `x-content-type-options: nosniff`, `referrer-policy`.
-10. **Corbeille** : supprime → corbeille (`supprimeLe`), restaure ; « Supprimer
-    définitivement » supprime aussi l'**objet R2** (plus seulement la ligne D1).
-11. **Partage** : lien 1 h en navigation privée → marche ; « Révoquer » → lien mort ;
-    lien « **Jamais** » → ne doit jamais expirer.
-12. **Profil** : change d'e-mail (session re-signée) ; change de mot de passe
-    (ancien refusé, nouveau accepté, sel + hash neufs).
-13. **Éditeur** : modifie un `.js`/`.txt`, « Enregistrer » → recharge (contenu + taille à jour).
+- **Raspberry Pi 3 Model B** (occasion, ~25 €) : Ethernet gigabit et 4 ports USB
+  natifs, 1 Go de RAM, alim **micro-USB 5 V/2,5 A**. Un hub alimenté reste
+  nécessaire pour le disque. Nettement plus simple à installer.
+- **Raspberry Pi 4 Model B** (40–75 € selon la RAM) : Ethernet gigabit, USB 3.0,
+  alim **USB-C**. Le plus confortable, hors budget.
+- **Mini-PC d'occasion** (40–55 €) : Lenovo ThinkCentre Tiny / Dell OptiPlex —
+  alimentation, boîtier, Ethernet et SATA natifs déjà inclus, ~10× plus rapide que
+  le Pi. À considérer si le prix est le même.
 
 ---
 
-# Checklist de sécurité
+## 2. Installation (sur le Pi)
 
-- [x] Secrets R2/D1/token uniquement en variables d'environnement Vercel, jamais dans le front ni Git
-- [x] `.gitignore` couvre `.env`, `.dev.vars`, `.vercel/`, secrets
-- [x] Mots de passe hachés PBKDF2-SHA256, 210 000 itérations, sel unique 16 octets
-- [x] Changement de mot de passe : ancien vérifié, sel + hash régénérés
-- [x] Changement d'e-mail : unicité revérifiée, cookie JWT re-signé
-- [x] Comparaison de hashs à temps constant
-- [x] Session : JWT signé HMAC-SHA256 en cookie `HttpOnly; Secure; SameSite=Strict` (7 jours)
-- [x] Aucun jeton en localStorage ni dans le DOM
-- [x] Vérification propriétaire sur CHAQUE route fichier (anti-IDOR)
-- [x] Rate limiting login/register : 5 essais / 10 min / IP + messages génériques
-- [x] CORS limité à `ALLOWED_ORIGIN` (vide = même origine) ; CORS R2 restreint au domaine du site
-- [x] En-têtes : X-Content-Type-Options, Referrer-Policy, HSTS, X-Frame-Options,
-      Permissions-Policy sur toutes les pages (via vercel.json) + toutes les réponses API
-- [x] Validation serveur : taille ≤ 1 Go par fichier, extension bloquée (exécutables natifs)
-- [x] Requêtes D1 **préparées** (liaison de paramètres) — aucune concaténation SQL
-- [x] URLs R2 **pré-signées** à durée courte (upload 1 h, download 5 min), jamais stockées
-- [x] Téléchargement forcé en `Content-Disposition: attachment` (via R2 `response-content-disposition`)
-- [x] Aperçu / visionneuse / éditeur servis en `inline` sous CSP `sandbox`
-      + `X-Content-Type-Options: nosniff` (aucune exécution possible)
-- [x] Retry automatique sur 429/5xx D1 (back-off, 3 essais)
-- [x] Purge de la corbeille après 30 jours ; suppression définitive (ligne D1 **et** objet R2)
-- [x] Rate limiting dédié sur le changement de mot de passe (5 essais / 10 min / IP)
-- [x] Front : `textContent` uniquement pour les données utilisateur (anti-XSS)
-- [x] Lecteur média : médias `inline` sous CSP `sandbox` ; conversion via ffmpeg.wasm (CDN)
-- [x] CSP stricte en `<meta>` sur les pages HTML (`media-src 'self' blob:` pour le lecteur)
+### 2.1 Raspberry Pi OS
 
-# Limites honnêtes de la solution
+1. Télécharge **Raspberry Pi OS Lite (64-bit)** et grave-la sur la carte µSD
+   avec *Raspberry Pi Imager* (Windows/macOS/Linux).
+2. Dans Imager, active `SSH` + `username` + `password` + `locale fr_FR`.
+3. Démarre, puis connecte-toi en SSH : `ssh <user>@<ip-du-pi>`.
 
-1. **Stockage réel partagé** : le quota « 20 Go/utilisateur » est une convention interne
-   (compteur en D1). Le stockage physique est celui du bucket R2, partagé par tous les
-   comptes. 50 comptes × 15 Go = 750 Go : **impossible à 0 €** (R2 gratuit = 10 Go).
-   « Quota par utilisateur » ≠ « coût » : R2 facture les Go réellement stockés.
-2. **R2 exige une carte bancaire à l'activation** (jamais débitée sous 10 Go) ; au-delà,
-   facturation à l'usage (0,015 $/Go/mois, egress gratuit).
-3. **Rate limiting en mémoire** : les compteurs vivent dans l'instance Vercel et repartent
-   à zéro au cold start. Un attaquant patient peut contourner. Solution pro : Upstash Redis / Vercel KV.
-4. **JWT sans révocation** : un jeton volé reste valide jusqu'à 7 jours (sauf rotation de
-   `SESSION_SECRET`). Solution pro : liste de révocation en base.
-5. **D1 = base SQL distante** : chaque page de liste fait 1 requête REST D1 (latence
-   ~50-150 ms). Très correct, mais pas gratuit-infini : 100 k écritures/jour en gratuit.
-6. **Upload direct mais signé** : le serveur doit être joignable pour obtenir l'URL
-   pré-signée (`POST /api/files/upload`) **avant** l'envoi vers R2, puis pour clôturer
-   (`POST /api/files/finalize`). Si la clôture échoue, l'objet R2 orphelin n'apparaît pas
-   dans la liste.
-7. **Pas de zéro-knowledge** : les fichiers sont chez Cloudflare, protégés par leur sécurité
-   (TLS en transit, chiffrement au repos). GiveCloud ne peut pas promettre le chiffrement
-   de bout en bout.
-8. **Suppression = corbeille logique puis purge** : la ligne D1 reçoit `supprimeLe` pendant
-   30 jours ; l'objet R2 est supprimé lors de la purge (ou immédiatement sur « définitive »
-   / « vider la corbeille »).
-9. **Plan Vercel Hobby** : fonctions limitées (durée, instances) — largement suffisant pour
-   un usage perso, à upgrader pour un vrai service. **Aucun fichier ne traverse Vercel**.
-10. **Lecteur de codecs exotiques (AC3, DTS, HEVC, MKV…)** : lecture native d'abord, sinon
-    conversion à la volée via **ffmpeg.wasm** (CDN, ~30 Mo la 1ʳᵉ fois, mis en cache).
-    Lent et gourmand en mémoire, surtout avec de gros fichiers — ce n'est pas VLC.
+### 2.2 Node.js
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+sudo apt install -y nodejs
+node -v      # doit afficher v24.x
+```
+
+### 2.3 Le disque dur
+
+```bash
+sudo apt install -y ntfs-3g exfatprogs   # si le disque est en NTFS/exFAT
+sudo mkdir -p /mnt/givecloud
+sudo chown -R $USER:$USER /mnt/givecloud
+# monte automatiquement au démarrage :
+sudo nano /etc/fstab
+#   UUID=<uuid-du-disque>  /mnt/givecloud  exfat  defaults,nofail,uid=1000,gid=1000  0  0
+sudo blkid        # pour trouver l'UUID
+sudo mount -a
+```
+
+Si le disque est en **ext4** (formatage recommandé sous Linux), remplace `exfat` par `ext4`
+dans `/etc/fstab`.
+
+### 2.4 Le code
+
+```bash
+git clone <ton-repo> /opt/givecloud
+cd /opt/givecloud
+cp .env.example .env
+nano .env          # COMPTE_IDENTIFIANT, COMPTE_MOT_DE_PASSE, STOCKAGE_RACINE
+node scripts/infos-disques.mjs   # vérifie la capacité du disque
+node server.js                    # premier essai
+```
+
+### 2.5 Service systemd
+
+`/etc/systemd/system/givecloud.service` :
+
+```ini
+[Unit]
+Description=GiveCloud — cloud personnel auto-hébergé
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/givecloud
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+# Le disque doit être monté, sinon on refuse d'écrire :
+Environment=STOCKAGE_EXIGE_MONTAGE=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/givecloud /mnt/givecloud
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now givecloud
+sudo systemctl status givecloud
+journalctl -u givecloud -f      # les logs
+```
+
+**Sur un Pi Zero 2 W (512 Mo)**, remplace la ligne `ExecStart` par :
+
+```ini
+ExecStart=/usr/bin/node --max-old-space-size=256 server.js
+```
+
+La purge des sessions expirées tourne déjà à chaque démarrage du serveur ; pour la
+lancer aussi en cours de journée (optionnel) :
+
+```ini
+# /etc/systemd/system/givecloud-nettoyage.service
+[Unit]
+Description=GiveCloud - purge des sessions expirees
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/opt/givecloud
+EnvironmentFile=/opt/givecloud/.env
+ExecStart=/usr/bin/node --input-type=module -e "import('./lib/sqlite.js').then(m => m.purgerSessionsExpirees(process.env))"
+```
+
+```ini
+# /etc/systemd/system/givecloud-nettoyage.timer
+[Unit]
+Description=Purge GiveCloud deux fois par jour
+
+[Timer]
+OnCalendar=*-*-* 04,16:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl enable --now givecloud-nettoyage.timer
+```
+
+> Sur 512 Mo, évite d'ouvrir un navigateur sur le Pi : passe par SSH pour tout diagnostic.
+
+---
+
+## 3. Accès distant (Cloudflare Tunnel)
+
+### 3.1 Domaine
+
+Ajoute ton domaine chez Cloudflare (plan gratuit) → crée un enregistrement
+**CNAME** `cloud.tondomaine.fr` pointant vers `tunnelID.cfargotunnel.com`
+(la commande ci-dessous crée la ligne toute seule).
+
+### 3.2 Installation de `cloudflared` sur le Pi
+
+```bash
+curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg \
+  | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
+  | sudo tee /etc/apt/sources.list.d/cloudflared.list
+sudo apt update && sudo apt install -y cloudflared
+```
+
+Puis dans le dashboard **Zero Trust → Networks → Tunnels → Create a tunnel** :
+
+1. type **Cloudflared**, nom `givecloud` ;
+2. copie la commande affichée et lance-la sur le Pi :
+   `sudo cloudflared service install <TOKEN>` ;
+3. onglet **Public Hostname** : sous-domaine `cloud`, domaine `tondomaine.fr`,
+   service `http://localhost:8080`.
+
+```bash
+sudo systemctl status cloudflared
+```
+
+L'app est alors accessible sur `https://cloud.tondomaine.fr`, **sans ouvrir le moindre
+port** sur la Freebox.
+
+> **Variante 100 % terminal** (tunnel géré localement) : `cloudflared tunnel login`,
+> `cloudflared tunnel create givecloud`, `cloudflared tunnel route dns givecloud
+> cloud.tondomaine.fr`, puis `/etc/cloudflared/config.yml` ci-dessous et
+> `sudo cloudflared service install`.
+
+```yaml
+tunnel: <TUNNEL-ID>
+credentials-file: /etc/cloudflared/<TUNNEL-ID>.json
+ingress:
+  - hostname: cloud.tondomaine.fr
+    service: http://127.0.0.1:8080
+  - service: http_status:404
+```
+
+### 3.3 Limites à connaître
+
+| Limite | Valeur | Contournement |
+|---|---|---|
+| Corps de requête (envoi) | **100 Mo** sur les plans Free/Pro/Business | le front découpe les envois en **32 Mo** |
+| Envoi > 100 Mo | refusé par Cloudflare | idem : découpe automatique |
+| Téléchargement | pas de limite | — |
+| Non-HTML massif (vidéos) | contrat du plan gratuit | plan Workers Paid (5 $/mois) |
+
+---
+
+## 4. Configuration (`.env`)
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `COMPTE_IDENTIFIANT` | identifiant de connexion | **obligatoire** |
+| `COMPTE_MOT_DE_PASSE` | mot de passe (haché en base) | **obligatoire** |
+| `STOCKAGE_RACINE` | racine du disque qui porte les fichiers | `./stockage` |
+| `BASE_DONNEES` | fichier SQLite | `./data/givecloud.db` |
+| `SESSION_SECRET` | signature des cookies | généré au 1er démarrage |
+| `PORT` / `HOST` | écoute réseau | `8080` / `0.0.0.0` |
+| `MAX_FICHIER_MO` | taille max d'un fichier | `1024` (1 Go) |
+| `QUOTA_MO` | plafond de stockage | `0` = tout le disque |
+| `STOCKAGE_EXIGE_MONTAGE` | refuse d'écrire si le HDD n'est pas monté | `0` |
+| `SESSION_COOKIE_SECURE` | cookie `Secure` | `auto` |
+| `HTTPS_CERT` / `HTTPS_KEY` | HTTPS direct (sinon tunnel) | — |
+
+> `.env` n'est **jamais** versionné. `.env.example` est le modèle à copier.
+
+---
+
+## 5. Utilisation
+
+```bash
+npm start                # démarre le serveur
+npm run dev              # rechargement automatique
+npm test                 # 33 tests de bout en bout (login, upload, Range, corbeille…)
+npm run disques          # inventaire des disques + espace libre
+npm run migrate          # migration Cloudflare (D1 + R2) → local
+```
+
+- Connexion : `http://<ip-du-pi>:8080` (en local) ou `https://cloud.tondomaine.fr`.
+- L'interface affiche l'espace **restant réel** sur le disque.
+- Les envois sont découpés en morceaux de **32 Mo** (sous la limite Cloudflare de
+  100 Mo par requête) ; le serveur les écrit à la suite sur le disque.
+
+---
+
+## 6. Migration depuis Cloudflare (D1 + R2)
+
+```bash
+# .env.local : CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, D1_DATABASE_ID,
+#              R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+node scripts/migrer-depuis-cloudflare.js             # simulation
+node scripts/migrer-depuis-cloudflare.js --appliquer  # migration réelle
+```
+
+Le script copie les **métadonnées** (D1) et les **fichiers** (R2) vers le disque local,
+en conservant les identifiants (les liens de partage restent valides).
+Vérifie dans l'interface **avant** de supprimer le bucket R2 et la base D1.
+
+---
+
+## 7. Accès depuis la Chine (ou ailleurs)
+
+- **Cloudflare Tunnel** : le trafic sort du Pi par `cloudflared` ; le client chinois
+  touche un PoP **Cloudflare** (Hong Kong / Singapour / Tokyo). Latence 40–80 ms,
+  mais l'IP de Cloudflare est parfois **throttlée** par le GFW aux heures de pointe.
+- **Relais chinois (recommandé si la connexion est mauvaise)** : un petit VPS
+  **Aliyun / Tencent Cloud** (~8 €/mois) devant le tunnel, qui sert de façade
+  nationale. La Chine ne parle qu'au relais (rapide) ; le relais tire les données
+  via le tunnel. Sans ICP → servir sur IP + port haut ; avec un domaine + 443
+  en Chine continentale → **ICP obligatoire** (1–3 semaines).
+- **Débit** : tout transite par l'**upload de la Freebox** (vitesse d'upload du
+  serveur), quel que soit le tunnel.
+
+---
+
+## 8. Sécurité — l'essentiel
+
+- Mots de passe **PBKDF2-SHA256** (210 000 itérations, sel unique) — jamais en clair.
+- Sessions **révocables** (table `sessions`) : la déconnexion invalide le cookie.
+- Cookie `HttpOnly` + `SameSite=Strict` (+ `Secure` en HTTPS).
+- Anti-IDOR : chaque requête revérifie que le fichier appartient au compte.
+- Anti-XSS : HTML/SVG/XML servis **en téléchargement**, jamais en ligne.
+- Anti-traversée : clés de stockage validées (`<userId>/<fileId>`), chemins statiques
+  résolus hors de `frontend/`.
+- Limitation de débit sur la connexion et le changement de mot de passe.
+- Le disque n'est jamais écrit si le point de montage n'est pas là
+  (`STOCKAGE_EXIGE_MONTAGE=1`).
+
+---
+
+## 9. Arborescence
+
+```
+server.js                  point d'entrée (statique + API, zéro dépendance)
+lib/app.js                 logique API (auth, upload 3 temps, streaming Range)
+lib/sqlite.js              couche SQLite locale (node:sqlite)
+lib/disque.js              stockage fichiers sur le HDD (racine, espace, flux)
+db/schema.sql              schéma de la base (users, files, sessions, uploads, shares)
+frontend/                  interface (HTML/CSS/JS vanilla, sans build)
+scripts/infos-disques.mjs  inventaire des disques
+scripts/migrer-depuis-cloudflare.js  migration D1 + R2 → local
+scripts/legacy/            ancien outillage D1/R2 (migration uniquement)
+scripts/test-e2e.mjs       tests de bout en bout
+```
+
+## Licence
+
+MIT.
