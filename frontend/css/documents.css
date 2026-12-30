@@ -256,7 +256,8 @@
   align-items: center;
   padding: 4px 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bleu, #0000f2) 12%, transparent);
+  background: #e8e8ff;
+  background: color-mix(in srgb, var(--bleu, #0000f2) 12%, #ffffff);
   color: var(--bleu, #0000f2);
   font-size: 0.78rem;
   font-weight: 600;
@@ -297,20 +298,21 @@
   justify-content: center;
   min-height: 38px;
   padding: 8px 16px;
-  border: 1px solid var(--border, #d5d5e5);
+  border: 1px solid #c9c9dc;
   border-radius: 9px;
-  background: var(--surface, #ffffff);
-  color: var(--text, #11111c);
+  background: #ffffff;
+  color: #11111c;
   font: inherit;
   font-size: 0.88rem;
   font-weight: 600;
   line-height: 1.1;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease, transform 80ms ease;
 }
 .gc-ppt-btn:hover:not(:disabled) {
   border-color: var(--bleu, #0000f2);
-  background: color-mix(in srgb, var(--bleu, #0000f2) 8%, var(--surface, #ffffff));
+  background: #eef0ff;
+  color: var(--bleu, #0000f2);
 }
 .gc-ppt-btn:active:not(:disabled) {
   transform: translateY(1px);
@@ -320,15 +322,19 @@
   outline-offset: 2px;
 }
 .gc-ppt-btn:disabled {
-  opacity: 0.45;
+  border-color: #d8d8e6;
+  background: #ececf4;
+  color: #55556b;
+  opacity: 1;
   cursor: not-allowed;
 }
 .gc-ppt-compteur {
   min-width: 132px;
   padding: 6px 12px;
+  border: 1px solid #dedeef;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text, #11111c) 7%, transparent);
-  color: var(--text, #11111c);
+  background: #f0f0fc;
+  color: #11111c;
   font-size: 0.84rem;
   font-weight: 600;
   text-align: center;
