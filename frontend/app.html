@@ -11,15 +11,16 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="vendor/plyr/plyr.css?v=3.8.4">
-  <link rel="stylesheet" href="css/style.css?v=20261230-1">
+  <link rel="stylesheet" href="css/style.css?v=20261230-2">
   <link rel="stylesheet" href="css/documents.css?v=20261229-1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230000f2'/%3E%3Cpath d='M8 18c0-4.4 3.6-8 8-8s8 3.6 8 8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='22' r='3' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
 
-  <!-- Barre de progression globale (envoi / corbeille) -->
+  <!-- Barre de progression globale (envoi / téléchargement / corbeille) -->
   <div class="barre-operation" id="barre-operation" hidden role="progressbar" aria-label="Progression de l'opération" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
     <div id="barre-operation-remplissage"></div>
+    <span class="barre-operation-texte" id="barre-operation-texte" aria-live="polite"></span>
   </div>
 
   <!-- Barre mobile (visible < 900px) -->
@@ -334,6 +335,6 @@
   <script src="vendor/plyr/plyr.polyfilled.min.js?v=3.8.4" defer></script>
   <script src="js/lecteur.js?v=20261115-5" defer></script>
   <script src="js/documents.js?v=20261229-1" defer></script>
-  <script src="js/app.js?v=20261230-1" defer></script>
+  <script src="js/app.js?v=20261230-2" defer></script>
 </body>
 </html>

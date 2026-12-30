@@ -38,7 +38,9 @@
   const inputUpload = $('input-upload');
   const barreOperation = $('barre-operation');
   const barreOperationRemplissage = $('barre-operation-remplissage');
+  const barreOperationTexte = $('barre-operation-texte');
   let minuteurOperation = null;
+  let minuteurTelechargement = null;
 
   /** Vide un élément (jamais innerHTML). */
   function vider(el) { while (el.firstChild) el.removeChild(el.firstChild); }
@@ -87,27 +89,34 @@
     }
   }
 
-  // ── Barre de progression globale (envoi, corbeille, restauration…) ──
+  // ── Barre de progression globale (envoi, téléchargement, corbeille…) ──
   function operationProgression(pourcentage, texte) {
     clearTimeout(minuteurOperation);
+    clearTimeout(minuteurTelechargement);
+    const valeur = Math.max(0, Math.min(100, Math.round(Number(pourcentage) || 0)));
     if (barreOperation) {
       barreOperation.hidden = false;
       barreOperation.classList.remove('indetermine');
-      const valeur = Math.max(0, Math.min(100, Math.round(Number(pourcentage) || 0)));
       if (barreOperationRemplissage) barreOperationRemplissage.style.width = valeur + '%';
       barreOperation.setAttribute('aria-valuenow', String(valeur));
+      barreOperation.setAttribute('aria-valuetext', texte || valeur + ' %');
     }
+    if (barreOperationTexte) barreOperationTexte.textContent = texte || ('Opération en cours… ' + valeur + ' %');
     if (texte && zoneDepot) zoneDepot.textContent = texte;
   }
 
   function operationIndeterminee(texte) {
     clearTimeout(minuteurOperation);
+    clearTimeout(minuteurTelechargement);
+    const libelle = texte || 'Opération en cours…';
     if (barreOperation) {
       barreOperation.hidden = false;
       barreOperation.classList.add('indetermine');
       barreOperation.removeAttribute('aria-valuenow');
+      barreOperation.setAttribute('aria-valuetext', libelle);
       if (barreOperationRemplissage) barreOperationRemplissage.style.width = '38%';
     }
+    if (barreOperationTexte) barreOperationTexte.textContent = libelle;
     if (texte && zoneDepot) zoneDepot.textContent = texte;
   }
 
@@ -117,7 +126,9 @@
     minuteurOperation = setTimeout(function () {
       barreOperation.hidden = true;
       barreOperation.classList.remove('indetermine');
+      barreOperation.removeAttribute('aria-valuetext');
       if (barreOperationRemplissage) barreOperationRemplissage.style.width = '0%';
+      if (barreOperationTexte) barreOperationTexte.textContent = '';
     }, 350);
   }
 
@@ -967,12 +978,18 @@
   // ═════════ Téléchargement ═════════
 
   function telecharger(f) {
+    operationIndeterminee('Téléchargement de ' + f.nom + '…');
     const lien = document.createElement('a');
     lien.href = API + '/api/files/' + f.id + '/download';
     lien.rel = 'noopener';
     document.body.appendChild(lien);
     lien.click();
     lien.remove();
+    clearTimeout(minuteurTelechargement);
+    minuteurTelechargement = setTimeout(function () {
+      operationTerminee();
+      if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
+    }, 1800);
   }
 
   // ═════════ Visionneuse universelle + éditeur de code ═════════

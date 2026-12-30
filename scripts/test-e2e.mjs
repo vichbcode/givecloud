@@ -1051,6 +1051,9 @@ const appJsTexte = await (await fetch(BASE + '/js/app.js')).text();
 verifie('JS : vue stockage mobile et jauge mobile gérées', appJsTexte.includes('vue-stockage') && appJsTexte.includes('jauge-remplissage-mobile') && appJsTexte.includes("dataset.vue === 'deconnexion'") && appJsTexte.includes('estMobile'));
 const styleTexte = await (await fetch(BASE + '/css/style.css')).text();
 verifie('CSS : onglet déconnexion et vue stockage mobile stylés', styleTexte.includes('.onglet-deconnexion') && styleTexte.includes('.carte-stockage-mobile') && styleTexte.includes('#vue-stockage'));
+verifie('barre de progression : libellé visible ajouté', pageAppHtml.includes('id="barre-operation-texte"') && pageAppHtml.includes('class="barre-operation-texte"'));
+verifie('barre de progression : plus haute et plus contrastée', /\.barre-operation\s*\{[^}]*height:\s*14px/.test(styleTexte) && styleTexte.includes('.barre-operation-texte') && styleTexte.includes('barre-operation-rayures'));
+verifie('barre de progression : libellé mis à jour et téléchargement signalé', appJsTexte.includes("barre-operation-texte") && appJsTexte.includes("Téléchargement de ' + f.nom"));
 
 console.log('\n8. Déconnexion');
 const deconnexion = await fetch(BASE + '/api/auth/logout', { method: 'POST', headers: { cookie } });
