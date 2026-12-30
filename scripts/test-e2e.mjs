@@ -1104,6 +1104,33 @@ verifie('PowerPoint : boutons lisibles en thème sombre (contraste fixe)', blocB
 verifie('PowerPoint : admin sans bouton Enregistrer, pied de page lecture seule', appJsTexte.includes("const estPowerPoint = kind === 'powerpoint'") && appJsTexte.includes("else if (estPowerPoint)") && appJsTexte.includes("btn.hidden = true") && appJsTexte.includes("Lecture seule — aperçu des diapositives"));
 verifie('PowerPoint : partage public en lecture seule', partageJsTexte.includes("typeDoc === 'powerpoint'") && partageJsTexte.includes('bouton.hidden = true') && partageJsTexte.includes('aperçu des diapositives'));
 
+console.log('\n7g. Word/Excel : ouverture dans MarianSpace (Writer/Data)');
+const debutMarian = docsJsTexte.indexOf('Word → HTML et Excel → classeur MarianSpace');
+const finMarian = docsJsTexte.indexOf('function creerEditeur');
+const blocMarian = debutMarian >= 0 && finMarian > debutMarian ? docsJsTexte.slice(debutMarian, finMarian) : '';
+verifie('MarianSpace : conversions Word/Excel et handshake présents', blocMarian.includes('convertirWordEnHtml') && blocMarian.includes('convertirExcelPourMarianSpace') && blocMarian.includes('marian-space:ready') && blocMarian.includes('givecloud:open-document') && blocMarian.includes('givecloud:open-data') && blocMarian.includes('marian-space:document-loaded') && blocMarian.includes('marian-space:data-loaded'));
+verifie('MarianSpace : origine contrôlée et fenêtre opener vérifiée', docsJsTexte.includes("window.GC_MARIANSPACE_ORIGIN || 'https://killx95.github.io'") && blocMarian.includes('event.origin !== MARIANSPACE_ORIGIN') && blocMarian.includes('event.source !== fenetre') && blocMarian.includes('window.open(urlMarianSpace(app)'));
+verifie('MarianSpace : mapping Word (.docx/.docm) → writer, Excel → data', docsJsTexte.includes("if (t === 'word' && EXT_WORD[ext]) return 'writer'") && docsJsTexte.includes("if (t === 'excel') return 'data'") && docsJsTexte.includes('appMarianSpace: appMarianSpace') && docsJsTexte.includes('ouvrirMarianSpace: ouvrirMarianSpace'));
+verifie('MarianSpace : Word converti en HTML sémantique (titres, listes, tableaux, liens)', blocMarian.includes('titreWord') && blocMarian.includes('rendreRunsWord') && blocMarian.includes('rendreTableWord') && blocMarian.includes("'<strong>'") && blocMarian.includes("'<ul>'") && blocMarian.includes('rel.externe'));
+verifie('MarianSpace : Excel converti en classeur multi-feuilles avec styles et formules', blocMarian.includes('lireStylesXlsx') && blocMarian.includes("cellule.formula = '=' + cell.f") && blocMarian.includes('version: 2, name: baseName') && blocMarian.includes('MARIANSPACE_MAX_LIGNES') && blocMarian.includes('MARIANSPACE_MAX_COLONNES'));
+verifie('MarianSpace : styles xlsx lus (gras, italique, souligné, alignement)', blocMarian.includes('cellXfs') && blocMarian.includes('fontId') && blocMarian.includes("align: (h === 'center' || h === 'centercontinuous')") && blocMarian.includes('underline'));
+verifie('MarianSpace : app.js ouvre Word/Excel synchroniquement au clic', appJsTexte.includes('function ouvrirDansMarianSpace') && appJsTexte.includes('window.GC_Documents.ouvrirMarianSpace(f.nom, f.type') && appJsTexte.includes("(kind === 'word' || kind === 'excel')"));
+verifie('MarianSpace : bascule vers l’éditeur intégré si popup bloquée', appJsTexte.includes("session.erreur === 'popup'") && appJsTexte.includes('Fenêtre bloquée : autorisez les pop-ups'));
+verifie('MarianSpace : bouton public « Ouvrir dans MarianSpace » pour Word/Excel', partageJsTexte.includes('function ajouterBoutonMarianSpace') && partageJsTexte.includes('ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton)') && partageJsTexte.includes("'Ouvrir dans ' + libelle"));
+verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-3') && pageAppHtml.includes('js/app.js?v=20261230-3'));
+const partageWord = await fetch(BASE + '/api/shares', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', cookie },
+  body: JSON.stringify({ fileId: docTeleverse.id, heures: 24, modifiable: true })
+});
+const partageWordJson = await partageWord.json();
+const pageWordEditable = await fetch(BASE + `/api/s/${partageWordJson.partage?.token}/edit/${docTeleverse.id}`);
+const htmlWordEditable = await pageWordEditable.text();
+verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-3') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-2') && htmlWordEditable.includes('data-mode="editeur"'), String(pageWordEditable.status));
+if (partageWordJson.partage?.id) {
+  await fetch(BASE + '/api/shares/' + partageWordJson.partage.id, { method: 'DELETE', headers: { cookie } });
+}
+
 console.log('\n8. Déconnexion');
 const deconnexion = await fetch(BASE + '/api/auth/logout', { method: 'POST', headers: { cookie } });
 verifie('déconnexion (200)', deconnexion.status === 200, String(deconnexion.status));

@@ -994,7 +994,37 @@
 
   // ═════════ Visionneuse universelle + éditeur de code ═════════
 
+  async function ouvrirDansMarianSpace(f, url, session) {
+    if (!session || session.erreur === 'popup' || !session.fenetre) {
+      window.GC_toast('Fenêtre bloquée : autorisez les pop-ups pour ouvrir ce document dans MarianSpace.', 'erreur');
+      return;
+    }
+    try {
+      const r = await fetch(url, { credentials: credentials() });
+      if (!r.ok) {
+        const data = await r.json().catch(function () { return {}; });
+        throw new Error(data.error || 'Lecture impossible.');
+      }
+      const octets = new Uint8Array(await r.arrayBuffer());
+      await session.envoyer(octets, f.nom, f.type || '');
+      window.GC_toast('« ' + f.nom + ' » ouvert dans ' + window.GC_Documents.nomMarianSpace(session.app) + '.', 'succes');
+    } catch (err) {
+      window.GC_toast((err && err.message) || 'Ouverture dans MarianSpace impossible.', 'erreur');
+    }
+  }
+
   function ouvrirFichier(f) {
+    const url = API + '/api/files/' + f.id + '/content';
+    const kind = classerFichier(f);
+    // Word (.docx/.docm) et Excel : ouverture dans MarianSpace, fenêtre ouverte
+    // synchroniquement pendant le clic pour ne pas être bloquée par le navigateur.
+    if ((kind === 'word' || kind === 'excel') && window.GC_Documents && window.GC_Documents.ouvrirMarianSpace) {
+      const session = window.GC_Documents.ouvrirMarianSpace(f.nom, f.type || '');
+      if (session) {
+        ouvrirDansMarianSpace(f, url, session);
+        return;
+      }
+    }
     etat.fichierCourant = f;
     $('titre-apercu').textContent = f.nom;
     const zone = $('contenu-apercu');
@@ -1009,8 +1039,6 @@
     $('apercu-telecharger').href = API + '/api/files/' + f.id + '/download';
     $('apercu-telecharger').hidden = !estAdmin();
 
-    const url = API + '/api/files/' + f.id + '/content';
-    const kind = classerFichier(f);
     const estMedia = kind === 'video' || kind === 'audio';
     $('apercu-reduire').hidden = !estMedia;
     $('apercu-agrandir').hidden = !estMedia;

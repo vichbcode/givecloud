@@ -1499,6 +1499,475 @@
     };
   }
 
+  // ── Word → HTML et Excel → classeur MarianSpace ──
+  var MARIANSPACE_ORIGIN = window.GC_MARIANSPACE_ORIGIN || 'https://killx95.github.io';
+  var MARIANSPACE_CHEMIN = '/mspace/';
+  var MARIANSPACE_DELAI_MS = 15000;
+  var MARIANSPACE_MAX_LIGNES = 500;
+  var MARIANSPACE_MAX_COLONNES = 80;
+
+  function echapperHtmlDoc(texte) {
+    return String(texte == null ? '' : texte)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function attrWord(noeud, nom) {
+    if (!noeud) return '';
+    if (noeud.hasAttributeNS(W_NS, nom)) return noeud.getAttributeNS(W_NS, nom) || '';
+    var v = noeud.getAttribute('w:' + nom);
+    if (v !== null && v !== undefined) return v;
+    v = noeud.getAttribute(nom);
+    return v === null || v === undefined ? '' : v;
+  }
+  function boolWord(noeud, nom) {
+    if (!noeud) return false;
+    var enfant = premierNom(noeud, nom);
+    if (!enfant) return false;
+    var val = attrWord(enfant, 'val');
+    return !(val === '0' || val === 'false' || val === 'off');
+  }
+  function titreWord(styleId, styles) {
+    if (!styleId) return null;
+    var info = styles && styles[styleId] ? styles[styleId] : null;
+    var nom = info && info.name ? String(info.name) : '';
+    var texte = nom + ' ' + String(styleId);
+    var m = texte.match(/(?:heading|titre)\s*([1-6])/i);
+    if (m) return 'h' + m[1];
+    if (/(?:^|\s)(?:title|titre)(?:\s|$)/i.test(nom) || /^(?:title|titre|documenttitle)$/i.test(String(styleId))) return 'h1';
+    return null;
+  }
+  function rendreRunsWord(noeud, rels) {
+    var html = '';
+    enfantsNom(noeud).forEach(function (n) {
+      var ln = n.localName;
+      if (ln === 'r') {
+        var rPr = premierNom(n, 'rPr');
+        var gras = boolWord(rPr, 'b');
+        var italique = boolWord(rPr, 'i');
+        var uEl = rPr ? premierNom(rPr, 'u') : null;
+        var souligne = Boolean(uEl) && attrWord(uEl, 'val') !== 'none';
+        var barre = boolWord(rPr, 'strike') || boolWord(rPr, 'dstrike');
+        var morceaux = '';
+        enfantsNom(n).forEach(function (c) {
+          var lc = c.localName;
+          if (lc === 't') morceaux += echapperHtmlDoc(c.textContent || '');
+          else if (lc === 'tab') morceaux += '&emsp;';
+          else if (lc === 'br' || lc === 'cr') morceaux += '<br>';
+          else if (lc === 'noBreakHyphen') morceaux += '-';
+          else if (lc === 'softHyphen') morceaux += '&shy;';
+        });
+        if (!morceaux) return;
+        if (barre) morceaux = '<s>' + morceaux + '</s>';
+        if (souligne) morceaux = '<u>' + morceaux + '</u>';
+        if (italique) morceaux = '<em>' + morceaux + '</em>';
+        if (gras) morceaux = '<strong>' + morceaux + '</strong>';
+        html += morceaux;
+        return;
+      }
+      if (ln === 'hyperlink') {
+        var rid = attrRel(n, 'id');
+        var rel = rid ? rels[rid] : null;
+        var interieur = rendreRunsWord(n, rels);
+        if (rel && rel.externe && /^(https?:\/\/|mailto:)/i.test(rel.cible) && interieur) {
+          html += '<a href="' + echapperHtmlDoc(rel.cible) + '">' + interieur + '</a>';
+        } else {
+          html += interieur;
+        }
+        return;
+      }
+      if (ln === 'ins' || ln === 'smartTag' || ln === 'sdt' || ln === 'sdtContent' || ln === 'fldSimple') {
+        html += rendreRunsWord(n, rels);
+      }
+    });
+    return html;
+  }
+  function rendreParagrapheWord(p, styles, rels, forceTag) {
+    var pPr = premierNom(p, 'pPr');
+    var pStyle = pPr ? premierNom(pPr, 'pStyle') : null;
+    var styleId = pStyle ? attrWord(pStyle, 'val') : '';
+    var tag = forceTag || titreWord(styleId, styles) || 'p';
+    var html = rendreRunsWord(p, rels);
+    if (!html) html = '<br>';
+    var styleAttr = '';
+    var jc = pPr ? premierNom(pPr, 'jc') : null;
+    var align = jc ? attrWord(jc, 'val') : '';
+    if (align === 'center') styleAttr = ' style="text-align: center"';
+    else if (align === 'right' || align === 'end') styleAttr = ' style="text-align: right"';
+    else if (align === 'both' || align === 'distribute') styleAttr = ' style="text-align: justify"';
+    return '<' + tag + styleAttr + '>' + html + '</' + tag + '>';
+  }
+  function rendreTableWord(tbl, styles, rels) {
+    var lignes = enfantsNom(tbl, 'tr').map(function (tr) {
+      var cellules = enfantsNom(tr, 'tc').map(function (tc) {
+        var tcPr = premierNom(tc, 'tcPr');
+        var colspan = 1;
+        if (tcPr) {
+          var gs = premierNom(tcPr, 'gridSpan');
+          if (gs) colspan = parseInt(attrWord(gs, 'val'), 10) || 1;
+        }
+        var contenu = [];
+        enfantsNom(tc).forEach(function (n) {
+          if (n.localName === 'p') contenu.push(rendreParagrapheWord(n, styles, rels));
+          else if (n.localName === 'tbl') contenu.push(rendreTableWord(n, styles, rels));
+        });
+        var attr = colspan > 1 ? ' colspan="' + Math.min(colspan, 100) + '"' : '';
+        return '<td' + attr + '>' + (contenu.join('') || '<br>') + '</td>';
+      }).join('');
+      return '<tr>' + cellules + '</tr>';
+    }).join('');
+    return '<table><tbody>' + lignes + '</tbody></table>';
+  }
+  function convertirWordEnHtml(octets, nom) {
+    return chargerJSZip().then(function (JSZip) {
+      return JSZip.loadAsync(octets);
+    }).then(function (zip) {
+      var f = zip.file('word/document.xml');
+      if (!f) throw new Error('Document Word invalide (word/document.xml absent).');
+      var stylesP = zip.file('word/styles.xml')
+        ? zip.file('word/styles.xml').async('string').catch(function () { return ''; })
+        : Promise.resolve('');
+      return Promise.all([f.async('string'), stylesP, lireRels(zip, 'word/document.xml')]);
+    }).then(function (res) {
+      var xml = res[0], xmlStyles = res[1], rels = res[2] || {};
+      var doc = parserXmlSure(xml);
+      var styles = {};
+      if (xmlStyles) {
+        try {
+          var sdoc = parserXmlSure(xmlStyles);
+          var tous = sdoc.getElementsByTagName('*');
+          for (var i = 0; i < tous.length; i++) {
+            var st = tous[i];
+            if (st.localName !== 'style') continue;
+            var id = attrWord(st, 'styleId');
+            if (!id) continue;
+            var nameEl = premierNom(st, 'name');
+            styles[id] = { name: nameEl ? attrWord(nameEl, 'val') : id };
+          }
+        } catch (e) { /* styles facultatifs */ }
+      }
+      var body = premierNom(doc.documentElement, 'body') || doc.documentElement;
+      var morceaux = [];
+      var listeOuverte = null;
+      function fermerListe() {
+        if (!listeOuverte) return;
+        morceaux.push('</' + listeOuverte + '>');
+        listeOuverte = null;
+      }
+      function traiterEnfants(racine) {
+        enfantsNom(racine).forEach(function (n) {
+          var ln = n.localName;
+          if (ln === 'p') {
+            var pPr = premierNom(n, 'pPr');
+            var estListe = Boolean(pPr && premierNom(pPr, 'numPr'));
+            if (estListe) {
+              if (!listeOuverte) {
+                listeOuverte = 'ul';
+                morceaux.push('<ul>');
+              }
+              morceaux.push(rendreParagrapheWord(n, styles, rels, 'li'));
+            } else {
+              fermerListe();
+              morceaux.push(rendreParagrapheWord(n, styles, rels));
+            }
+          } else if (ln === 'tbl') {
+            fermerListe();
+            morceaux.push(rendreTableWord(n, styles, rels));
+          } else if (ln === 'sdt') {
+            var contenu = premierNom(n, 'sdtContent');
+            if (contenu) traiterEnfants(contenu);
+          }
+        });
+      }
+      traiterEnfants(body);
+      fermerListe();
+      var html = morceaux.join('');
+      if (!html) html = '<p><br></p>';
+      var titre = String(nom || '').replace(/\.[^/.]+$/, '') || 'Document';
+      return { html: html, title: titre };
+    });
+  }
+  function styleCelluleExcel(s, wb) {
+    if (typeof s === 'number' && wb && wb.Styles && wb.Styles.Cell && wb.Styles.Cell[s]) {
+      s = wb.Styles.Cell[s];
+    }
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    var font = s.font || {};
+    var align = s.alignment || {};
+    var h = String(align.horizontal || '').toLowerCase();
+    return {
+      bold: Boolean(font.bold),
+      italic: Boolean(font.italic),
+      underline: Boolean(font.underline),
+      align: (h === 'center' || h === 'centercontinuous') ? 'center' : (h === 'right' ? 'right' : 'left')
+    };
+  }
+  function lireStylesXlsx(zip) {
+    if (!zip) return Promise.resolve(null);
+    var pStyles = zip.file('xl/styles.xml')
+      ? zip.file('xl/styles.xml').async('string').catch(function () { return ''; })
+      : Promise.resolve('');
+    var pWb = zip.file('xl/workbook.xml')
+      ? zip.file('xl/workbook.xml').async('string').catch(function () { return ''; })
+      : Promise.resolve('');
+    return Promise.all([pStyles, pWb, lireRels(zip, 'xl/workbook.xml')]).then(function (res) {
+      var xmlStyles = res[0], xmlWb = res[1], rels = res[2] || {};
+      var xfs = [];
+      if (xmlStyles) {
+        try {
+          var sdoc = parserXmlSure(xmlStyles);
+          var fontsEl = premierNom(sdoc.documentElement, 'fonts');
+          var fonts = (fontsEl ? enfantsNom(fontsEl, 'font') : []).map(function (font) {
+            var b = premierNom(font, 'b');
+            var i = premierNom(font, 'i');
+            var u = premierNom(font, 'u');
+            return {
+              bold: Boolean(b) && !/^(0|false)$/i.test(b.getAttribute('val') || ''),
+              italic: Boolean(i) && !/^(0|false)$/i.test(i.getAttribute('val') || ''),
+              underline: Boolean(u) && String(u.getAttribute('val') || 'single').toLowerCase() !== 'none'
+            };
+          });
+          var xfsEl = premierNom(sdoc.documentElement, 'cellXfs');
+          (xfsEl ? enfantsNom(xfsEl, 'xf') : []).forEach(function (xf) {
+            var font = fonts[nombreAttr(xf, 'fontId', 0)] || {};
+            var al = premierNom(xf, 'alignment');
+            var h = al ? String(al.getAttribute('horizontal') || '').toLowerCase() : '';
+            xfs.push({
+              bold: Boolean(font.bold),
+              italic: Boolean(font.italic),
+              underline: Boolean(font.underline),
+              align: (h === 'center' || h === 'centercontinuous') ? 'center' : (h === 'right' ? 'right' : 'left')
+            });
+          });
+        } catch (e) { /* styles facultatifs */ }
+      }
+      var chemins = {};
+      if (xmlWb) {
+        try {
+          var wdoc = parserXmlSure(xmlWb);
+          var sheetsEl = premierNom(wdoc.documentElement, 'sheets');
+          enfantsNom(sheetsEl, 'sheet').forEach(function (sh) {
+            var nom = sh.getAttribute('name') || '';
+            var rid = attrRel(sh, 'id');
+            var rel = rid ? rels[rid] : null;
+            if (nom && rel && rel.cible) chemins[nom] = rel.cible;
+          });
+        } catch (e) { /* mapping facultatif */ }
+      }
+      var cache = {};
+      function stylesFeuille(nomFeuille) {
+        var chemin = chemins[nomFeuille];
+        if (!chemin || !xfs.length) return Promise.resolve({});
+        if (cache[nomFeuille]) return cache[nomFeuille];
+        var f = zip.file(chemin);
+        if (!f) return Promise.resolve({});
+        cache[nomFeuille] = f.async('string').then(function (xml) {
+          var map = {};
+          var doc = parserXmlSure(xml);
+          var cells = doc.getElementsByTagName('*');
+          for (var k = 0; k < cells.length; k++) {
+            var c = cells[k];
+            if (c.localName !== 'c') continue;
+            var ref = c.getAttribute('r');
+            var s = c.getAttribute('s');
+            if (!ref || s === null || s === '') continue;
+            var idx = parseInt(s, 10);
+            if (isFinite(idx) && xfs[idx]) map[ref] = xfs[idx];
+          }
+          return map;
+        }).catch(function () { return {}; });
+        return cache[nomFeuille];
+      }
+      return { stylesFeuille: stylesFeuille };
+    });
+  }
+  function convertirExcelPourMarianSpace(octets, nom) {
+    return chargerXLSX().then(function (XLSX) {
+      var ext = extension(nom);
+      var aStylesZip = (ext === 'xlsx' || ext === 'xlsm' || ext === 'xltx' || ext === 'xltm')
+        ? chargerJSZip()
+          .then(function (JSZip) { return JSZip.loadAsync(octets); })
+          .then(function (zip) { return lireStylesXlsx(zip); })
+          .catch(function () { return null; })
+        : Promise.resolve(null);
+      return aStylesZip.then(function (stylesZip) {
+        var wb = XLSX.read(octets, { type: 'array', cellDates: true, cellStyles: true });
+        var noms = (wb.SheetNames || []).slice();
+        if (!noms.length) throw new Error('Classeur vide.');
+        return Promise.all(noms.map(function (nomFeuille, index) {
+          var aStyles = stylesZip ? stylesZip.stylesFeuille(nomFeuille) : Promise.resolve({});
+          return aStyles.then(function (styleMap) {
+            var ws = wb.Sheets[nomFeuille] || {};
+            var range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
+            var nbLignes = Math.min(Math.max(range.e.r + 1, 26), MARIANSPACE_MAX_LIGNES);
+            var nbColonnes = Math.min(Math.max(range.e.c + 1, 12), MARIANSPACE_MAX_COLONNES);
+            var grid = [];
+            for (var r = 0; r < nbLignes; r++) {
+              var ligne = [];
+              for (var c = 0; c < nbColonnes; c++) {
+                var cellule = { value: '', formula: '', bold: false, italic: false, underline: false, align: 'left' };
+                if (r <= range.e.r && c <= range.e.c) {
+                  var addr = XLSX.utils.encode_cell({ r: r, c: c });
+                  var cell = ws[addr];
+                  if (cell) {
+                    if (cell.f) {
+                      cellule.formula = '=' + cell.f;
+                      var cache = cell.w != null ? cell.w : cell.v;
+                      if (cache instanceof Date) cache = cache.toISOString().slice(0, 10);
+                      cellule.value = cache == null ? '' : String(cache);
+                    } else if (cell.v != null) {
+                      if (cell.v instanceof Date) cellule.value = cell.v.toISOString().slice(0, 10);
+                      else if (cell.t === 'b') cellule.value = cell.v ? 'TRUE' : 'FALSE';
+                      else if (cell.t === 'e') cellule.value = cell.w != null ? String(cell.w) : String(cell.v);
+                      else cellule.value = String(cell.v);
+                    }
+                    var st = styleMap[addr] || styleCelluleExcel(cell.s, wb);
+                    if (st) {
+                      cellule.bold = st.bold;
+                      cellule.italic = st.italic;
+                      cellule.underline = st.underline;
+                      cellule.align = st.align;
+                    }
+                  }
+                }
+                ligne.push(cellule);
+              }
+              grid.push(ligne);
+            }
+            var nomPropre = String(nomFeuille || ('Sheet' + (index + 1))).trim().slice(0, 80) || ('Sheet' + (index + 1));
+            return { name: nomPropre, rows: nbLignes, cols: nbColonnes, data: grid };
+          });
+        })).then(function (sheets) {
+          var baseName = String(nom || 'Classeur').replace(/\.[^/.]+$/, '') || 'Classeur';
+          return { version: 2, name: baseName, active: 0, sheets: sheets };
+        });
+      });
+    });
+  }
+
+  // ── Ouverture dans MarianSpace (handshake postMessage) ──
+  function appMarianSpace(nom, mime) {
+    var t = typeDocument(nom, mime);
+    var ext = extension(nom);
+    if (t === 'word' && EXT_WORD[ext]) return 'writer';
+    if (t === 'excel') return 'data';
+    return null;
+  }
+  function nomMarianSpace(app) {
+    return app === 'writer' ? 'MarianSpace Writer' : 'MarianSpace Data';
+  }
+  function urlMarianSpace(app) {
+    return MARIANSPACE_ORIGIN + MARIANSPACE_CHEMIN + app + '/index.html';
+  }
+  function attendreMessageMarianSpace(fenetre, app, typeAttendu, messageErreur) {
+    return new Promise(function (resolve, reject) {
+      var fini = false;
+      var minuteur = null;
+      var verif = null;
+      function terminer() {
+        if (minuteur) clearTimeout(minuteur);
+        if (verif) clearInterval(verif);
+        window.removeEventListener('message', surMessage);
+      }
+      function echouer(message) {
+        if (fini) return;
+        fini = true;
+        terminer();
+        reject(new Error(message));
+      }
+      function surMessage(event) {
+        if (fini) return;
+        if (!event || event.origin !== MARIANSPACE_ORIGIN) return;
+        if (event.source !== fenetre) return;
+        var d = event.data;
+        if (!d || typeof d !== 'object' || d.type !== typeAttendu) return;
+        if (d.app !== app) return;
+        fini = true;
+        terminer();
+        resolve(d);
+      }
+      window.addEventListener('message', surMessage);
+      minuteur = setTimeout(function () {
+        echouer(messageErreur);
+      }, MARIANSPACE_DELAI_MS);
+      verif = setInterval(function () {
+        if (fini) return;
+        try {
+          if (fenetre.closed) echouer('La fenêtre ' + nomMarianSpace(app) + ' a été fermée.');
+        } catch (e) { /* ignore */ }
+      }, 500);
+    });
+  }
+  function ouvrirMarianSpace(nom, mime) {
+    var app = appMarianSpace(nom, mime);
+    if (!app) return null;
+    var fenetre = null;
+    try {
+      fenetre = window.open(urlMarianSpace(app), '_blank');
+    } catch (e) {
+      fenetre = null;
+    }
+    if (!fenetre) {
+      return {
+        app: app,
+        fenetre: null,
+        erreur: 'popup',
+        envoyer: function () {
+          return Promise.reject(new Error('Fenêtre bloquée : autorisez les pop-ups pour ouvrir dans ' + nomMarianSpace(app) + '.'));
+        }
+      };
+    }
+    var resultat = { app: app, fenetre: fenetre };
+    var pret = attendreMessageMarianSpace(fenetre, app, 'marian-space:ready', nomMarianSpace(app) + ' n’a pas répondu (délai dépassé).');
+    resultat.envoyer = function (octets, nomFichier, mimeFichier) {
+      return pret.then(function () {
+        var conversion = app === 'writer'
+          ? convertirWordEnHtml(octets, nomFichier || nom)
+          : convertirExcelPourMarianSpace(octets, nomFichier || nom);
+        return conversion.then(function (resultatConversion) {
+          var charge;
+          if (app === 'writer') {
+            charge = {
+              type: 'givecloud:open-document',
+              app: 'writer',
+              name: nomFichier || nom,
+              title: resultatConversion.title,
+              html: resultatConversion.html
+            };
+          } else {
+            charge = {
+              type: 'givecloud:open-data',
+              app: 'data',
+              name: nomFichier || nom,
+              workbook: resultatConversion
+            };
+          }
+          var typeAcquittement = app === 'writer' ? 'marian-space:document-loaded' : 'marian-space:data-loaded';
+          var attente = attendreMessageMarianSpace(
+            fenetre,
+            app,
+            typeAcquittement,
+            nomMarianSpace(app) + ' n’a pas confirmé le chargement.'
+          );
+          try {
+            fenetre.postMessage(charge, MARIANSPACE_ORIGIN);
+          } catch (e) {
+            return attente.catch(function () {}).then(function () {
+              throw new Error('Impossible d’envoyer le document à ' + nomMarianSpace(app) + '.');
+            });
+          }
+          return attente.then(function (d) {
+            if (d && d.ok === false) throw new Error(d.error || nomMarianSpace(app) + ' a refusé le document.');
+            return d;
+          });
+        });
+      });
+    };
+    return resultat;
+  }
+
   function creerEditeur(options) {
     var conteneur = options.conteneur;
     var nom = options.nom || 'fichier';
@@ -1529,6 +1998,11 @@
   window.GC_Documents = {
     typeDocument: typeDocument,
     estDocument: function (nom, mime) { return Boolean(typeDocument(nom, mime)); },
-    creerEditeur: creerEditeur
+    creerEditeur: creerEditeur,
+    appMarianSpace: appMarianSpace,
+    nomMarianSpace: nomMarianSpace,
+    ouvrirMarianSpace: ouvrirMarianSpace,
+    convertirWordEnHtml: convertirWordEnHtml,
+    convertirExcelPourMarianSpace: convertirExcelPourMarianSpace
   };
 })();

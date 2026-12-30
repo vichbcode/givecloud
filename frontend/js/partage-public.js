@@ -89,6 +89,39 @@
     });
   }
 
+  function ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, boutonEnregistrer) {
+    if (!window.GC_Documents || !window.GC_Documents.appMarianSpace) return false;
+    var app = window.GC_Documents.appMarianSpace(nom, mime);
+    if (!app) return false;
+    if (document.getElementById('gc-marian-btn')) return true;
+    var libelle = window.GC_Documents.nomMarianSpace(app);
+    var boutonM = creer('button', 'gc-bouton', 'Ouvrir dans ' + libelle);
+    boutonM.type = 'button';
+    boutonM.id = 'gc-marian-btn';
+    boutonM.addEventListener('click', function () {
+      var session = window.GC_Documents.ouvrirMarianSpace(nom, mime);
+      if (!session || !session.fenetre) {
+        definirStatut('Fenêtre bloquée — autorisez les pop-ups pour ouvrir dans ' + libelle + '.');
+        return;
+      }
+      boutonM.disabled = true;
+      definirStatut('Ouverture dans ' + libelle + '…');
+      session.envoyer(octets, nom, mime).then(function () {
+        definirStatut('Ouvert dans ' + libelle + '.');
+      }).catch(function (err) {
+        definirStatut((err && err.message) || 'Ouverture dans MarianSpace impossible.');
+      }).then(function () {
+        boutonM.disabled = false;
+      });
+    });
+    var barre = boutonEnregistrer && boutonEnregistrer.parentNode
+      ? boutonEnregistrer.parentNode
+      : document.querySelector('.gc-barre');
+    if (!barre) return false;
+    barre.insertBefore(boutonM, boutonEnregistrer || barre.firstChild);
+    return true;
+  }
+
   async function initEditeur() {
     var zone = document.getElementById('gc-editeur');
     var bouton = document.getElementById('gc-enregistrer');
@@ -157,6 +190,7 @@
       var octets = new Uint8Array(await rep.arrayBuffer());
       var typeDoc = window.GC_Documents ? window.GC_Documents.typeDocument(nom, mime) : null;
       if (typeDoc && window.GC_Documents) {
+        ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton);
         var powerpointLectureSeule = typeDoc === 'powerpoint';
         if (powerpointLectureSeule) {
           bouton.hidden = true;
