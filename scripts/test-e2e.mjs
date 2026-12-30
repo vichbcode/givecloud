@@ -790,7 +790,9 @@ verifie('port public : modification écrite sur le disque', Boolean(disquePort &
 
 for (const ressource of [
   '/js/documents.js', '/js/partage-public.js', '/css/documents.css', '/css/partage-public.css',
-  '/vendor/doc/jszip.min.js', '/vendor/doc/xlsx.full.min.js', '/vendor/doc/pdf-lib.min.js'
+  '/vendor/doc/jszip.min.js', '/vendor/doc/xlsx.full.min.js', '/vendor/doc/pdf-lib.min.js',
+  '/marianspace/writer/index.html', '/marianspace/writer/app.js', '/marianspace/writer/style.css',
+  '/marianspace/data/index.html', '/marianspace/data/app.js', '/marianspace/data/style.css'
 ]) {
   const r = await fetch(BASE_PUBLIC + ressource);
   verifie(`port public : ressource ${ressource} servie (200)`, r.status === 200, String(r.status));
@@ -1109,7 +1111,7 @@ const debutMarian = docsJsTexte.indexOf('Word → HTML et Excel → classeur Mar
 const finMarian = docsJsTexte.indexOf('function creerEditeur');
 const blocMarian = debutMarian >= 0 && finMarian > debutMarian ? docsJsTexte.slice(debutMarian, finMarian) : '';
 verifie('MarianSpace : conversions Word/Excel et handshake présents', blocMarian.includes('convertirWordEnHtml') && blocMarian.includes('convertirExcelPourMarianSpace') && blocMarian.includes('marian-space:ready') && blocMarian.includes('givecloud:open-document') && blocMarian.includes('givecloud:open-data') && blocMarian.includes('marian-space:document-loaded') && blocMarian.includes('marian-space:data-loaded'));
-verifie('MarianSpace : origine contrôlée et fenêtre opener vérifiée', docsJsTexte.includes("window.GC_MARIANSPACE_ORIGIN || 'https://killx95.github.io'") && blocMarian.includes('event.origin !== MARIANSPACE_ORIGIN') && blocMarian.includes('event.source !== fenetre') && blocMarian.includes('window.open(urlMarianSpace(app)'));
+verifie('MarianSpace : origine contrôlée et fenêtre opener vérifiée', docsJsTexte.includes('window.GC_MARIANSPACE_ORIGIN || window.location.origin') && blocMarian.includes('event.origin !== MARIANSPACE_ORIGIN') && blocMarian.includes('event.source !== fenetre') && blocMarian.includes('window.open(urlMarianSpace(app)'));
 verifie('MarianSpace : mapping Word (.docx/.docm) → writer, Excel → data', docsJsTexte.includes("if (t === 'word' && EXT_WORD[ext]) return 'writer'") && docsJsTexte.includes("if (t === 'excel') return 'data'") && docsJsTexte.includes('appMarianSpace: appMarianSpace') && docsJsTexte.includes('ouvrirMarianSpace: ouvrirMarianSpace'));
 verifie('MarianSpace : Word converti en HTML sémantique (titres, listes, tableaux, liens)', blocMarian.includes('titreWord') && blocMarian.includes('rendreRunsWord') && blocMarian.includes('rendreTableWord') && blocMarian.includes("'<strong>'") && blocMarian.includes("'<ul>'") && blocMarian.includes('rel.externe'));
 verifie('MarianSpace : Excel converti en classeur multi-feuilles avec styles et formules', blocMarian.includes('lireStylesXlsx') && blocMarian.includes("cellule.formula = '=' + cell.f") && blocMarian.includes('version: 2, name: baseName') && blocMarian.includes('MARIANSPACE_MAX_LIGNES') && blocMarian.includes('MARIANSPACE_MAX_COLONNES'));
@@ -1117,7 +1119,19 @@ verifie('MarianSpace : styles xlsx lus (gras, italique, souligné, alignement)',
 verifie('MarianSpace : app.js ouvre Word/Excel synchroniquement au clic', appJsTexte.includes('function ouvrirDansMarianSpace') && appJsTexte.includes('window.GC_Documents.ouvrirMarianSpace(f.nom, f.type') && appJsTexte.includes("(kind === 'word' || kind === 'excel')"));
 verifie('MarianSpace : bascule vers l’éditeur intégré si popup bloquée', appJsTexte.includes("session.erreur === 'popup'") && appJsTexte.includes('Fenêtre bloquée : autorisez les pop-ups'));
 verifie('MarianSpace : bouton public « Ouvrir dans MarianSpace » pour Word/Excel', partageJsTexte.includes('function ajouterBoutonMarianSpace') && partageJsTexte.includes('ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton)') && partageJsTexte.includes("'Ouvrir dans ' + libelle"));
-verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-3') && pageAppHtml.includes('js/app.js?v=20261230-3'));
+verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-4') && pageAppHtml.includes('js/app.js?v=20261230-3'));
+const repMarianWriter = await fetch(BASE + '/marianspace/writer/index.html');
+const htmlMarianWriter = await repMarianWriter.text();
+const cspMarianWriter = repMarianWriter.headers.get('content-security-policy') || '';
+verifie('MarianSpace local : page Writer servie avec CSP dédiée', repMarianWriter.status === 200 && htmlMarianWriter.includes('MarianSpace Writer') && cspMarianWriter.includes("script-src 'self'") && cspMarianWriter.includes("style-src 'self' 'unsafe-inline'"), String(repMarianWriter.status));
+const repMarianData = await fetch(BASE + '/marianspace/data/index.html');
+const htmlMarianData = await repMarianData.text();
+verifie('MarianSpace local : page Data servie avec onglets', repMarianData.status === 200 && htmlMarianData.includes('MarianSpace Data') && htmlMarianData.includes('sheetTabs') && htmlMarianData.includes('addSheetBtn'), String(repMarianData.status));
+for (const ressourceMarian of ['/marianspace/writer/app.js', '/marianspace/writer/style.css', '/marianspace/data/app.js', '/marianspace/data/style.css']) {
+  const r = await fetch(BASE + ressourceMarian);
+  verifie(`MarianSpace local : ${ressourceMarian} servi (200)`, r.status === 200, String(r.status));
+}
+verifie('MarianSpace local : origine = location.origin et chemin /marianspace/', docsJsTexte.includes('window.GC_MARIANSPACE_ORIGIN || window.location.origin') && docsJsTexte.includes("var MARIANSPACE_CHEMIN = '/marianspace/'"));
 const partageWord = await fetch(BASE + '/api/shares', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', cookie },
@@ -1126,7 +1140,7 @@ const partageWord = await fetch(BASE + '/api/shares', {
 const partageWordJson = await partageWord.json();
 const pageWordEditable = await fetch(BASE + `/api/s/${partageWordJson.partage?.token}/edit/${docTeleverse.id}`);
 const htmlWordEditable = await pageWordEditable.text();
-verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-3') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-2') && htmlWordEditable.includes('data-mode="editeur"'), String(pageWordEditable.status));
+verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-4') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-2') && htmlWordEditable.includes('data-mode="editeur"'), String(pageWordEditable.status));
 if (partageWordJson.partage?.id) {
   await fetch(BASE + '/api/shares/' + partageWordJson.partage.id, { method: 'DELETE', headers: { cookie } });
 }

@@ -1500,8 +1500,10 @@
   }
 
   // ── Word → HTML et Excel → classeur MarianSpace ──
-  var MARIANSPACE_ORIGIN = window.GC_MARIANSPACE_ORIGIN || 'https://killx95.github.io';
-  var MARIANSPACE_CHEMIN = '/mspace/';
+  // MarianSpace Writer/Data est hébergé localement par GiveCloud : même origine,
+  // pas de dépendance externe ni d'attente de déploiement.
+  var MARIANSPACE_ORIGIN = window.GC_MARIANSPACE_ORIGIN || window.location.origin;
+  var MARIANSPACE_CHEMIN = '/marianspace/';
   var MARIANSPACE_DELAI_MS = 15000;
   var MARIANSPACE_MAX_LIGNES = 500;
   var MARIANSPACE_MAX_COLONNES = 80;

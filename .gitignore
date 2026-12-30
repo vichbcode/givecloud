@@ -43,6 +43,9 @@ Thumbs.db
 # Les fichiers stockés (le HDD) et la base SQLite ne sont JAMAIS versionnés.
 stockage/
 data/
+# Exception : l'interface MarianSpace Data fait partie du code frontend.
+!/frontend/marianspace/data/
+!/frontend/marianspace/data/**
 *.db
 *.db-wal
 *.db-shm

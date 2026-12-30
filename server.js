@@ -116,12 +116,14 @@ const TYPES_MIME = {
 // (une seule source de vérité par page pour éviter tout blocage du navigateur).
 const CSP_PAGE_PUBLIQUE = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const CSP_PAGE_ADMIN = "default-src 'self'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP_PAGE_MARIANSPACE = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const CSP_RESSOURCE = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
 function cspStatique(chemin) {
   const base = path.basename(chemin).toLowerCase();
   if (base === 'app.html') return CSP_PAGE_ADMIN;
   if (base === 'login.html') return CSP_PAGE_PUBLIQUE;
+  if (base === 'index.html' && chemin.split(/[\\/]/).includes('marianspace')) return CSP_PAGE_MARIANSPACE;
   return CSP_RESSOURCE;
 }
 
@@ -313,7 +315,13 @@ const ROUTES_PUBLIQUES_STATIQUES = new Set([
   '/css/partage-public.css',
   '/vendor/doc/jszip.min.js',
   '/vendor/doc/xlsx.full.min.js',
-  '/vendor/doc/pdf-lib.min.js'
+  '/vendor/doc/pdf-lib.min.js',
+  '/marianspace/writer/index.html',
+  '/marianspace/writer/app.js',
+  '/marianspace/writer/style.css',
+  '/marianspace/data/index.html',
+  '/marianspace/data/app.js',
+  '/marianspace/data/style.css'
 ]);
 
 /** Vrai si la requête peut passer par le port public filtré. */
