@@ -247,7 +247,8 @@
 .gc-ppt-barre {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px 12px;
   flex-wrap: wrap;
 }
 .gc-ppt-info {
@@ -260,15 +261,82 @@
   font-size: 0.78rem;
   font-weight: 600;
 }
+.gc-ppt-aide {
+  color: var(--muted, #5b5b76);
+  font-size: 0.78rem;
+}
 .gc-ppt-liste {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+  display: block;
+  cursor: pointer;
+}
+.gc-ppt-liste.gc-ppt-fin {
+  cursor: default;
 }
 .gc-ppt-section {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.gc-ppt-section[hidden],
+.gc-ppt-nav[hidden] {
+  display: none;
+}
+.gc-ppt-section.actif {
+  animation: gcPptApparait 180ms ease-out;
+}
+.gc-ppt-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gc-ppt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 8px 16px;
+  border: 1px solid var(--border, #d5d5e5);
+  border-radius: 9px;
+  background: var(--surface, #ffffff);
+  color: var(--text, #11111c);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease;
+}
+.gc-ppt-btn:hover:not(:disabled) {
+  border-color: var(--bleu, #0000f2);
+  background: color-mix(in srgb, var(--bleu, #0000f2) 8%, var(--surface, #ffffff));
+}
+.gc-ppt-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.gc-ppt-btn:focus-visible {
+  outline: 2px solid var(--bleu, #0000f2);
+  outline-offset: 2px;
+}
+.gc-ppt-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.gc-ppt-compteur {
+  min-width: 132px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text, #11111c) 7%, transparent);
+  color: var(--text, #11111c);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes gcPptApparait {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .gc-ppt-legende {
   font-size: 0.76rem;
@@ -375,6 +443,14 @@
   font-style: italic;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .gc-ppt-section.actif {
+    animation: none;
+  }
+  .gc-ppt-btn {
+    transition: none;
+  }
+}
 @media (max-width: 560px) {
   .gc-pdf-apercu {
     min-height: 320px;

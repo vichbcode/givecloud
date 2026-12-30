@@ -1343,23 +1343,99 @@
     conteneur.appendChild(zone);
     var barre = creer('div', 'gc-ppt-barre');
     var info = creer('span', 'gc-ppt-info', 'Lecture seule — chargement des diapositives…');
+    var aide = creer('span', 'gc-ppt-aide', 'Cliquez sur la diapositive ou utilisez les flèches du clavier');
     barre.appendChild(info);
+    barre.appendChild(aide);
     var liste = creer('div', 'gc-ppt-liste');
+    var nav = creer('div', 'gc-ppt-nav');
+    nav.hidden = true;
+    nav.setAttribute('role', 'group');
+    nav.setAttribute('aria-label', 'Navigation des diapositives');
+    var btnPrec = creer('button', 'gc-ppt-btn', '‹ Précédente');
+    btnPrec.type = 'button';
+    btnPrec.setAttribute('aria-label', 'Diapositive précédente');
+    var compteur = creer('span', 'gc-ppt-compteur', '');
+    compteur.setAttribute('aria-live', 'polite');
+    var btnSuiv = creer('button', 'gc-ppt-btn', 'Suivante ›');
+    btnSuiv.type = 'button';
+    btnSuiv.setAttribute('aria-label', 'Diapositive suivante');
+    nav.appendChild(btnPrec);
+    nav.appendChild(compteur);
+    nav.appendChild(btnSuiv);
     zone.appendChild(barre);
     zone.appendChild(liste);
+    zone.appendChild(nav);
+    var sections = [];
+    var indexCourant = 0;
+    function afficherDiapositive(index) {
+      if (!sections.length) return;
+      var n = Math.max(0, Math.min(sections.length - 1, index));
+      indexCourant = n;
+      sections.forEach(function (section, i) {
+        var actif = i === n;
+        section.hidden = !actif;
+        section.classList.toggle('actif', actif);
+      });
+      compteur.textContent = 'Diapositive ' + (n + 1) + ' / ' + sections.length;
+      btnPrec.disabled = n <= 0;
+      btnSuiv.disabled = n >= sections.length - 1;
+      liste.classList.toggle('gc-ppt-fin', n >= sections.length - 1);
+    }
+    function diapositiveSuivante() {
+      if (indexCourant < sections.length - 1) afficherDiapositive(indexCourant + 1);
+    }
+    function diapositivePrecedente() {
+      if (indexCourant > 0) afficherDiapositive(indexCourant - 1);
+    }
+    function surTouchePpt(e) {
+      if (!sections.length || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      var cible = e.target;
+      if (cible && ((cible.closest && cible.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]')) || cible.isContentEditable)) return;
+      var touche = e.key;
+      var surBouton = cible && cible.closest && cible.closest('button, a');
+      if (surBouton && (touche === ' ' || touche === 'Enter')) return;
+      if (touche === 'ArrowRight' || touche === 'ArrowDown' || touche === 'PageDown' || touche === ' ' || touche === 'Enter') {
+        e.preventDefault();
+        diapositiveSuivante();
+      } else if (touche === 'ArrowLeft' || touche === 'ArrowUp' || touche === 'PageUp' || touche === 'Backspace') {
+        e.preventDefault();
+        diapositivePrecedente();
+      } else if (touche === 'Home') {
+        e.preventDefault();
+        afficherDiapositive(0);
+      } else if (touche === 'End') {
+        e.preventDefault();
+        afficherDiapositive(sections.length - 1);
+      }
+    }
+    btnPrec.addEventListener('click', diapositivePrecedente);
+    btnSuiv.addEventListener('click', diapositiveSuivante);
+    liste.addEventListener('click', function () {
+      if (!sections.length) return;
+      var selection = '';
+      try { selection = window.getSelection ? String(window.getSelection()) : ''; } catch (e) { /* sélection indisponible */ }
+      if (selection) return;
+      diapositiveSuivante();
+    });
+    document.addEventListener('keydown', surTouchePpt);
     var ext = extension(nom);
     function libererUrls() {
       urls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) { /* déjà libérée */ } });
       urls = [];
     }
     if (!EXT_PPT[ext]) {
+      aide.hidden = true;
       message(zone, 'L’aperçu des diapositives prend en charge les fichiers PowerPoint .pptx. Téléchargez le fichier pour le consulter dans PowerPoint.');
       return {
         type: 'powerpoint',
         estModifie: function () { return false; },
         obtenirOctets: function () { return Promise.resolve(enregistreOctets); },
         marquerEnregistre: function () {},
-        detruire: function () { detruit = true; etat.detruit = true; }
+        detruire: function () {
+          detruit = true;
+          etat.detruit = true;
+          document.removeEventListener('keydown', surTouchePpt);
+        }
       };
     }
     var pret = chargerJSZip().then(function (JSZip) {
@@ -1388,9 +1464,9 @@
           })).then(function (feuilles) {
             if (etat.detruit) return;
             var promessesImages = [];
-            feuilles.forEach(function (feuille, index) {
+            sections = feuilles.map(function (feuille, index) {
               var section = creer('section', 'gc-ppt-section');
-              section.appendChild(creer('div', 'gc-ppt-legende', 'Diapositive ' + (index + 1) + ' / ' + feuilles.length));
+              section.hidden = index !== 0;
               try {
                 var docDiapo = parserXmlSure(feuille.xml);
                 section.appendChild(rendreDiapositivePpt(docDiapo, feuille.ctx, theme, pres.taille, zip, urls, etat, promessesImages));
@@ -1398,7 +1474,10 @@
                 section.appendChild(creer('div', 'gc-doc-message', 'Diapositive ' + (index + 1) + ' illisible.'));
               }
               liste.appendChild(section);
+              return section;
             });
+            nav.hidden = false;
+            afficherDiapositive(0);
             return Promise.all(promessesImages);
           });
         });
@@ -1414,6 +1493,7 @@
       detruire: function () {
         detruit = true;
         etat.detruit = true;
+        document.removeEventListener('keydown', surTouchePpt);
         libererUrls();
       }
     };
