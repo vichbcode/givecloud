@@ -15,6 +15,8 @@
 //   node server.js            → http://0.0.0.0:8080
 //   PORT=9000 node server.js  → autre port
 //   HTTPS_CERT=cert.pem HTTPS_KEY=key.pem node server.js → HTTPS direct
+//   PUBLIC_PORT=8081 node server.js → port public filtré (liens de partage
+//                                     uniquement), destiné à Tailscale Funnel
 // ═══════════════════════════════════════════════════════════════
 
 import http from 'node:http';
@@ -26,9 +28,11 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { gererRequete, assurerCompteUnique } from './lib/app.js';
+import { gererRequete, assurerCompteUnique, purgerEnvoisAbandonnes } from './lib/app.js';
 import * as db from './lib/sqlite.js';
 import * as disque from './lib/disque.js';
+import { migrerStockage } from './lib/migration.js';
+import { purgerCache } from './lib/transcodage.js';
 
 const DOSSIER_RACINE = path.dirname(fileURLToPath(import.meta.url));
 const DOSSIER_FRONT = path.join(DOSSIER_RACINE, 'frontend');
@@ -108,52 +112,102 @@ const TYPES_MIME = {
   '.map': 'application/json; charset=utf-8'
 };
 
+// CSP HTTP des pages statiques : identique aux balises <meta> des pages
+// (une seule source de vérité par page pour éviter tout blocage du navigateur).
+const CSP_PAGE_PUBLIQUE = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP_PAGE_ADMIN = "default-src 'self'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP_RESSOURCE = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+function cspStatique(chemin) {
+  const base = path.basename(chemin).toLowerCase();
+  if (base === 'app.html') return CSP_PAGE_ADMIN;
+  if (base === 'login.html') return CSP_PAGE_PUBLIQUE;
+  return CSP_RESSOURCE;
+}
+
 function enTetesStatiques(chemin) {
   const h = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()'
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'Permissions-Policy': 'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Permitted-Cross-Domain-Policies': 'none',
+    'Content-Security-Policy': cspStatique(chemin)
   };
-  // Les pages HTML ne sont jamais mises en cache (l'app est vivante) ;
-  // les ressources statiques peuvent l'être brièvement.
-  if (path.extname(chemin) === '.html') {
-    h['Cache-Control'] = 'no-cache';
-  } else {
-    h['Cache-Control'] = 'public, max-age=300, must-revalidate';
-  }
+  // Aucune page ni ressource statique n'est servie depuis un cache périmé :
+  // le navigateur revalide toujours avec l'ETag du serveur.
+  h['Cache-Control'] = path.extname(chemin) === '.html'
+    ? 'no-store'
+    : 'no-cache';
   return h;
 }
 
 /** Résout un chemin d'URL vers un fichier du dossier frontend (sûr). */
 function resoudreFichier(urlPath) {
-  let relatif = decodeURIComponent(urlPath.split('?')[0]);
+  let relatif;
+  try {
+    relatif = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return null;
+  }
+  if (relatif.includes('\0') || relatif.includes('\\')) return null;
   if (relatif.endsWith('/')) relatif += 'index.html';
   if (relatif === '') relatif = '/index.html';
+  // Aucun segment caché (« .env », « .git »…) ni remontée de dossier.
+  const segments = relatif.split('/');
+  if (segments.some((s) => s === '..' || s.startsWith('.'))) return null;
   const cible = path.resolve(DOSSIER_FRONT, '.' + path.posix.normalize(relatif));
   const prefixe = path.resolve(DOSSIER_FRONT) + path.sep;
   if (cible !== path.resolve(DOSSIER_FRONT) && !cible.startsWith(prefixe)) return null;
   return cible;
 }
 
+function repondreTexteSimple(res, status, corps, entetesSupp) {
+  const entetes = {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Permitted-Cross-Domain-Policies': 'none',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+  };
+  res.writeHead(status, Object.assign(entetes, entetesSupp || {}));
+  res.end(corps);
+}
+
 async function servirStatique(req, res, urlPath) {
+  const methode = String(req.method || '').toUpperCase();
+  if (methode !== 'GET' && methode !== 'HEAD') {
+    repondreTexteSimple(res, 405, '405 — méthode non autorisée', { Allow: 'GET, HEAD' });
+    return;
+  }
+  // Plus de page d'accueil : l'arrivée sur le site mène directement au login.
+  const cheminDemande = String(urlPath || '').split('?')[0];
+  if (cheminDemande === '' || cheminDemande === '/' || cheminDemande === '/index.html') {
+    repondreTexteSimple(res, 302, '', { Location: '/login.html' });
+    return;
+  }
   const fichier = resoudreFichier(urlPath);
   if (!fichier) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('404 — introuvable');
+    repondreTexteSimple(res, 404, '404 — introuvable');
     return;
   }
   let stat;
   try {
     stat = await fsp.stat(fichier);
-    if (stat.isDirectory()) {
-      const index = path.join(fichier, 'index.html');
-      stat = await fsp.stat(index);
-      return envoyerFichier(req, res, index, stat);
+    if (!stat.isFile()) {
+      repondreTexteSimple(res, 404, '404 — introuvable');
+      return;
     }
   } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('404 — introuvable');
+    repondreTexteSimple(res, 404, '404 — introuvable');
     return;
   }
   await envoyerFichier(req, res, fichier, stat);
@@ -162,7 +216,8 @@ async function servirStatique(req, res, urlPath) {
 async function envoyerFichier(req, res, fichier, stat) {
   const type = TYPES_MIME[path.extname(fichier).toLowerCase()] || 'application/octet-stream';
   const entetes = enTetesStatiques(fichier);
-  const empreinte = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+  entetes['Content-Type'] = type;
+  const empreinte = `W/"v2-${stat.size}-${Math.floor(stat.mtimeMs)}"`;
   entetes.ETag = empreinte;
   entetes['Last-Modified'] = new Date(stat.mtimeMs).toUTCString();
   if (req.headers['if-none-match'] === empreinte) {
@@ -181,15 +236,34 @@ async function envoyerFichier(req, res, fichier, stat) {
 
 // ───────────────────────── API ─────────────────────────
 
+/**
+ * IP réelle du client : toujours issue de la socket TCP. Sur le port public
+ * (derrière le proxy local Tailscale Funnel), on accepte l'IP ajoutée par le
+ * proxy uniquement quand la connexion arrive de la boucle locale.
+ */
+function ipClientDe(req, derriereProxyLocal) {
+  const brut = String((req.socket && req.socket.remoteAddress) || '');
+  const boucle = brut === '127.0.0.1' || brut === '::1' || brut === '::ffff:127.0.0.1';
+  if (derriereProxyLocal && boucle) {
+    const xff = String(req.headers['x-forwarded-for'] || '')
+      .split(',').map((s) => s.trim()).filter(Boolean);
+    if (xff.length) return xff[xff.length - 1];
+  }
+  return brut || 'inconnu';
+}
+
 /** Convertit une requête Node en requête Web (Request). */
-function versRequest(req, protocole, hote) {
+function versRequest(req, protocole, hote, ipClient) {
   const url = `${protocole}://${hote}${req.url}`;
   const entetes = new Headers();
   for (const [cle, valeur] of Object.entries(req.headers)) {
     if (valeur === undefined) continue;
+    // Ne jamais laisser le client fournir l'en-tête d'IP de confiance.
+    if (cle.toLowerCase() === 'x-givecloud-client-ip') continue;
     if (Array.isArray(valeur)) valeur.forEach((v) => entetes.append(cle, v));
     else entetes.set(cle, valeur);
   }
+  entetes.set('x-givecloud-client-ip', ipClient || 'inconnu');
   const options = { method: req.method, headers: entetes };
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     // Le corps est un flux : il est lu par l'API et écrit sur le disque.
@@ -225,6 +299,43 @@ async function versReponse(reponse, res, methode) {
     console.error('✖ Flux de réponse interrompu :', err.message);
     res.destroy();
   }
+}
+
+// ───────────────────────── Port public filtré ─────────────────────────
+// Quand PUBLIC_PORT est défini, un second serveur HTTP n'accepte QUE les
+// routes nécessaires aux liens de partage publics. L'admin, le login et
+// l'API privée restent réservés au port principal (LAN / tailnet).
+
+const ROUTES_PUBLIQUES_STATIQUES = new Set([
+  '/js/documents.js',
+  '/js/partage-public.js',
+  '/css/documents.css',
+  '/css/partage-public.css',
+  '/vendor/doc/jszip.min.js',
+  '/vendor/doc/xlsx.full.min.js',
+  '/vendor/doc/pdf-lib.min.js'
+]);
+
+/** Vrai si la requête peut passer par le port public filtré. */
+function estRequetePublique(methode, urlBrute) {
+  if (typeof urlBrute !== 'string' || urlBrute.length > 8192) return false;
+  let chemin;
+  try {
+    chemin = new URL(urlBrute, 'http://localhost').pathname;
+  } catch {
+    return false;
+  }
+  if (/^\/api\/s\/[a-f0-9]{32,64}(?:\/|$)/.test(chemin)) {
+    return methode === 'GET' || methode === 'PUT';
+  }
+  if (ROUTES_PUBLIQUES_STATIQUES.has(chemin)) {
+    return methode === 'GET' || methode === 'HEAD';
+  }
+  return false;
+}
+
+function repondre404Public(res) {
+  repondreTexteSimple(res, 404, '404 — introuvable');
 }
 
 // ───────────────────────── Démarrage ─────────────────────────
@@ -283,6 +394,22 @@ async function demarrer() {
       console.log(`✔ Compte unique : « ${compte.identifiant || '?'} » (déjà présent)`);
     }
     await db.purgerSessionsExpirees(config);
+    const envoisPurges = await purgerEnvoisAbandonnes(config);
+    if (envoisPurges > 0) console.log(`✔ Envois abandonnés purgés : ${envoisPurges}`);
+    const migration = await migrerStockage(config);
+    if (migration.deja) {
+      console.log('✔ Stockage : arborescence réelle déjà migrée');
+    } else {
+      console.log(
+        `✔ Stockage migré : ${migration.fichiers} fichier(s), `
+        + `${migration.dossiers} dossier(s), ${migration.corbeille} élément(s) en corbeille`
+      );
+      if (migration.introuvables) {
+        console.warn(`⚠ ${migration.introuvables} fichier(s) introuvable(s) sur le disque (métadonnées conservées).`);
+      }
+    }
+    const purge = await purgerCache(config);
+    if (purge > 0) console.log(`✔ Cache de lecture : ${purge} ancien(s) fichier(s) purgé(s)`);
   } catch (err) {
     console.error('✖ ' + err.message);
     process.exitCode = 1;
@@ -290,13 +417,18 @@ async function demarrer() {
   }
 
   // Gestionnaire de requêtes.
-  async function gerer(req, res) {
+  async function gerer(req, res, derriereProxyLocal = false) {
     const protocole = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim()
       || (req.socket.encrypted ? 'https' : 'http');
     const hote = req.headers.host || `localhost:${port}`;
     try {
+      if (typeof req.url !== 'string' || req.url.length > 8192) {
+        repondreTexteSimple(res, 414, '414 — URI trop longue');
+        return;
+      }
       if (req.url === '/api' || req.url.startsWith('/api/')) {
-        const request = versRequest(req, protocole, hote);
+        const ipClient = ipClientDe(req, derriereProxyLocal);
+        const request = versRequest(req, protocole, hote, ipClient);
         const reponse = await gererRequete(request, config);
         await versReponse(reponse, res, req.method);
         return;
@@ -305,8 +437,9 @@ async function demarrer() {
     } catch (err) {
       console.error('✖ Erreur serveur :', err);
       if (!res.headersSent) {
-        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'Erreur interne.' }));
+        repondreTexteSimple(res, 500, JSON.stringify({ error: 'Erreur interne.' }), {
+          'Content-Type': 'application/json; charset=utf-8'
+        });
       } else {
         res.end();
       }
@@ -316,18 +449,49 @@ async function demarrer() {
   let serveur;
   const certificat = process.env.HTTPS_CERT;
   const cle = process.env.HTTPS_KEY;
+  const optionsServeur = {
+    maxHeaderSize: 16 * 1024, // en-têtes bornés (anti-slowloris mémoire)
+    maxHeadersCount: 100
+  };
   if (certificat && cle) {
     serveur = https.createServer(
-      { cert: fs.readFileSync(certificat), key: fs.readFileSync(cle) },
+      Object.assign({ cert: fs.readFileSync(certificat), key: fs.readFileSync(cle) }, optionsServeur),
       gerer
     );
   } else {
-    serveur = http.createServer(gerer);
+    serveur = http.createServer(optionsServeur, gerer);
   }
 
-  serveur.headersTimeout = 0;   // envois longs (grosses fichiers) : pas de coupure
+  // Anti-slowloris : les en-têtes doivent arriver en 20 s maximum. Le corps
+  // (gros fichiers) reste sans limite de durée.
+  serveur.headersTimeout = 20_000;
   serveur.requestTimeout = 0;
-  serveur.keepAliveTimeout = 72_000;
+  serveur.keepAliveTimeout = 65_000;
+
+  // Port public filtré optionnel (Tailscale Funnel → ce port).
+  const portPublic = Number(process.env.PUBLIC_PORT) || 0;
+  const hotePublic = process.env.PUBLIC_HOST || '127.0.0.1';
+  let serveurPublic = null;
+  if (portPublic > 0 && portPublic !== port) {
+    const gererPublic = (req, res) => {
+      const methode = String(req.method || 'GET').toUpperCase();
+      if (!estRequetePublique(methode, req.url)) {
+        repondre404Public(res);
+        return;
+      }
+      gerer(req, res, true);
+    };
+    serveurPublic = http.createServer(optionsServeur, gererPublic);
+    serveurPublic.headersTimeout = 20_000;
+    serveurPublic.requestTimeout = 0;
+    serveurPublic.keepAliveTimeout = 65_000;
+    serveurPublic.on('error', (err) => {
+      console.error('✖ Port public indisponible :', err.message);
+    });
+    serveurPublic.listen(portPublic, hotePublic, () => {
+      console.log(`  → public   : http://${hotePublic}:${portPublic} (liens de partage uniquement)`);
+    });
+  }
 
   serveur.listen(port, interfaceReseau, () => {
     const adresse = interfaceReseau === '0.0.0.0' ? 'localhost' : interfaceReseau;
@@ -345,10 +509,16 @@ async function demarrer() {
   // Arrêt propre (évite de laisser la base SQLite dans un état douteux).
   const arreter = (signal) => {
     console.log(`\n↓ Arrêt (${signal})…`);
-    serveur.close(() => {
-      db.fermer();
-      process.exit(0);
-    });
+    let restants = serveurPublic ? 2 : 1;
+    const termine = () => {
+      restants--;
+      if (restants <= 0) {
+        db.fermer();
+        process.exit(0);
+      }
+    };
+    serveur.close(termine);
+    if (serveurPublic) serveurPublic.close(termine);
     // Filet de sécurité si des connexions restent ouvertes.
     setTimeout(() => process.exit(0), 5000).unref();
   };

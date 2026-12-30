@@ -50,3 +50,10 @@ data/
 # Ancien outillage Cloudflare (D1 / R2) — conservé pour la migration
 scripts/legacy/*.env
 scripts/legacy/donnees/
+
+# Clés, journaux et exports locaux — jamais versionnés
+RASBERRY GIVECLOUD CLE/
+*.key
+reprise-de-la-session-*.json
+session-ses_*.md
+stockage-hdd-distant-pour-givecloud.json

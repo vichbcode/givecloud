@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   salt          TEXT NOT NULL,                  -- sel unique (base64)
   iterations    INTEGER NOT NULL,               -- itérations PBKDF2
   quota_mo      INTEGER NOT NULL DEFAULT 0,     -- 0 = tout l'espace du disque
+  apparence     TEXT,                           -- design personnalisé (JSON)
+  role          TEXT NOT NULL DEFAULT 'admin',  -- admin | lecteur
   created_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
@@ -86,9 +88,10 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expire ON sessions (expire_le);
 CREATE TABLE IF NOT EXISTS shares (
   id        TEXT PRIMARY KEY,
   token     TEXT NOT NULL UNIQUE,              -- 48 caractères hex
-  file_id   TEXT NOT NULL,                     -- fichier partagé (files.id)
+  file_id   TEXT NOT NULL,                     -- fichier ou dossier partagé (files.id)
   expire_le TEXT,                              -- NULL = sans expiration
   revoque   INTEGER NOT NULL DEFAULT 0,        -- 0/1
+  modifiable INTEGER NOT NULL DEFAULT 0,       -- 0/1 : le destinataire peut modifier
   cree_le   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_shares_token ON shares (token);

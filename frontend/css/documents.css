@@ -1,0 +1,256 @@
+/* GiveCloud — styles du moteur documentaire (admin + partage public) */
+.gc-doc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-height: 68svh;
+  overflow: auto;
+  text-align: left;
+  color: var(--text, #11111c);
+  box-sizing: border-box;
+}
+.gc-doc-message {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--border, #d5d5e5);
+  border-radius: 10px;
+  color: var(--muted, #5b5b76);
+  font-size: 0.9rem;
+  text-align: center;
+}
+.gc-doc-aide,
+.gc-doc-note,
+.gc-doc-vide {
+  margin: 0;
+  color: var(--muted, #5b5b76);
+  font-size: 0.86rem;
+}
+.gc-doc-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gc-doc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--border, #e2e2ee);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+.gc-doc-titre-section {
+  margin: 0;
+  font-size: 0.98rem;
+}
+.gc-doc-bloc {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gc-doc-num {
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted, #5b5b76);
+}
+.gc-champ-texte {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #d5d5e5);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  color: var(--text, #11111c);
+  font: inherit;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+.gc-champ-texte:focus {
+  outline: 2px solid var(--bleu, #0000f2);
+  outline-offset: 1px;
+}
+.gc-champ-modifie,
+.gc-xlsx-modifie {
+  border-color: #d97706 !important;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.35);
+}
+.gc-modale-apercu .gc-doc,
+.modale-apercu .contenu-apercu > .gc-doc {
+  flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+  max-height: 68svh;
+  padding: 14px;
+  box-sizing: border-box;
+}
+
+/* Excel */
+.gc-xlsx-onglets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gc-xlsx-onglet,
+.gc-xlsx-page,
+.gc-pdf-btn {
+  padding: 6px 10px;
+  border: 1px solid var(--border, #d5d5e5);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--text, #11111c);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.gc-xlsx-onglet.actif {
+  background: var(--bleu, #0000f2);
+  border-color: var(--bleu, #0000f2);
+  color: #fff;
+}
+.gc-xlsx-onglet:hover:not(.actif),
+.gc-xlsx-page:hover:not(:disabled),
+.gc-pdf-btn:hover:not(:disabled) {
+  border-color: var(--bleu, #0000f2);
+}
+.gc-xlsx-page:disabled,
+.gc-pdf-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.gc-xlsx-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gc-xlsx-page-info {
+  font-size: 0.82rem;
+  color: var(--muted, #5b5b76);
+}
+.gc-xlsx-tableau {
+  overflow: auto;
+  border: 1px solid var(--border, #e2e2ee);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  max-height: 52svh;
+}
+.gc-xlsx-table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  min-width: 100%;
+}
+.gc-xlsx-table th,
+.gc-xlsx-table td {
+  border: 1px solid var(--border, #e2e2ee);
+  padding: 4px 7px;
+  white-space: nowrap;
+}
+.gc-xlsx-coord {
+  background: #f6f6fb;
+  color: var(--muted, #5b5b76);
+  font-weight: 600;
+  font-size: 0.75rem;
+  text-align: center;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.gc-xlsx-table tbody th.gc-xlsx-coord {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+.gc-xlsx-case {
+  min-width: 64px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface, #fff);
+  color: var(--text, #11111c);
+}
+.gc-xlsx-case[contenteditable="true"]:focus {
+  outline: 2px solid var(--bleu, #0000f2);
+  outline-offset: -2px;
+  background: #fff;
+  color: #11111c;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: pre;
+}
+
+/* PDF */
+.gc-pdf-outils,
+.gc-pdf-texte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.gc-pdf-texte {
+  padding: 8px 10px;
+  border: 1px solid var(--border, #e2e2ee);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+}
+.gc-pdf-champ-texte {
+  flex: 1 1 200px;
+  min-width: 160px;
+  padding: 6px 9px;
+  border: 1px solid var(--border, #d5d5e5);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--text, #11111c);
+  font: inherit;
+  font-size: 0.88rem;
+}
+.gc-pdf-num {
+  width: 64px;
+  padding: 6px 7px;
+  border: 1px solid var(--border, #d5d5e5);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--text, #11111c);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.gc-pdf-label {
+  font-size: 0.78rem;
+  color: var(--muted, #5b5b76);
+}
+.gc-pdf-btn.gc-danger {
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+.gc-pdf-etat {
+  margin: 0;
+  min-height: 1.1em;
+  font-size: 0.82rem;
+  color: var(--muted, #5b5b76);
+}
+.gc-pdf-apercu {
+  width: 100%;
+  min-height: 440px;
+  height: 58svh;
+  border: 1px solid var(--border, #e2e2ee);
+  border-radius: 9px;
+  background: #525659;
+}
+
+@media (max-width: 560px) {
+  .gc-pdf-apercu {
+    min-height: 320px;
+    height: 48svh;
+  }
+  .modale-apercu .contenu-apercu > .gc-doc {
+    padding: 10px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .gc-doc {
+    color: #f0f0f8;
+  }
+}

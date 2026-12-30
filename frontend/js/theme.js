@@ -114,7 +114,7 @@
     if (courant.mode === 'systeme') appliquer(courant);
   });
 
-  // Bouton bascule clair/sombre des pages publiques (index.html).
+  // Bouton bascule clair/sombre de la page de connexion (login.html).
   document.addEventListener('DOMContentLoaded', function () {
     const bouton = document.getElementById('btn-theme');
     if (!bouton) return;

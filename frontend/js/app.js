@@ -8,12 +8,15 @@
   'use strict';
 
   const API = (window.GIVECLOUD_CONFIG && window.GIVECLOUD_CONFIG.API_BASE) || '';
-  // Limite d'upload : récupérée sur /api/health au démarrage (1 Go par défaut).
-  let MAX_OCTETS = 1024 * 1024 * 1024;
+  // Limite d'upload : récupérée sur /api/health au démarrage.
+  // Infinity = aucune limite (le serveur renvoie null dans ce cas).
+  let MAX_OCTETS = Infinity;
+  // Envoi en cours : sert à empêcher un rechargement accidentel de la page.
+  let envoiEnCours = false;
 
   // ── État de l'application ──
   const etat = {
-    vue: 'fichiers',          // fichiers | partages | corbeille | parametres
+    vue: 'fichiers',          // fichiers | partages | corbeille | stockage | parametres
     chemin: '/',
     fichiers: [],
     tri: 'nom',
@@ -23,6 +26,7 @@
     moi: null,
     editeur: null,            // instance Monaco courante
     lecteur: null,            // lecteur média (vidéo/audio) courant
+    docEditeur: null,         // éditeur de document (PDF/Word/PPT/Excel)
     texteOriginal: null
   };
 
@@ -32,6 +36,9 @@
   const filAriane = $('fil-ariane');
   const zoneDepot = $('zone-depot-app');
   const inputUpload = $('input-upload');
+  const barreOperation = $('barre-operation');
+  const barreOperationRemplissage = $('barre-operation-remplissage');
+  let minuteurOperation = null;
 
   /** Vide un élément (jamais innerHTML). */
   function vider(el) { while (el.firstChild) el.removeChild(el.firstChild); }
@@ -39,6 +46,7 @@
   // ═════════ Utilitaires ═════════
 
   function formaterTaille(o) {
+    if (o === Infinity || !Number.isFinite(o)) return 'illimité';
     if (!o) return '0 o';
     const unites = ['o', 'Ko', 'Mo', 'Go', 'To'];
     let i = 0;
@@ -55,7 +63,62 @@
   }
 
   function texteZoneDepot() {
+    if (!Number.isFinite(MAX_OCTETS)) {
+      return 'Glisse tes fichiers ici (sans limite de taille) ou clique sur « Envoyer »';
+    }
     return 'Glisse tes fichiers ici (' + formaterTaille(MAX_OCTETS) + ' max par fichier) ou clique sur « Envoyer »';
+  }
+
+  /** Le compte « lecteur » ne peut pas modifier le contenu. */
+  function estAdmin() {
+    return !etat.moi || etat.moi.role !== 'lecteur';
+  }
+
+  function appliquerRole(role) {
+    const admin = role !== 'lecteur';
+    document.body.classList.toggle('mode-lecture', !admin);
+    document.querySelectorAll('[data-admin]').forEach(function (el) {
+      if (admin) el.removeAttribute('hidden');
+      else el.setAttribute('hidden', '');
+    });
+    if (!admin) {
+      const titre = $('titre-apercu');
+      if (titre) titre.dataset.lectureSeule = '1';
+    }
+  }
+
+  // ── Barre de progression globale (envoi, corbeille, restauration…) ──
+  function operationProgression(pourcentage, texte) {
+    clearTimeout(minuteurOperation);
+    if (barreOperation) {
+      barreOperation.hidden = false;
+      barreOperation.classList.remove('indetermine');
+      const valeur = Math.max(0, Math.min(100, Math.round(Number(pourcentage) || 0)));
+      if (barreOperationRemplissage) barreOperationRemplissage.style.width = valeur + '%';
+      barreOperation.setAttribute('aria-valuenow', String(valeur));
+    }
+    if (texte && zoneDepot) zoneDepot.textContent = texte;
+  }
+
+  function operationIndeterminee(texte) {
+    clearTimeout(minuteurOperation);
+    if (barreOperation) {
+      barreOperation.hidden = false;
+      barreOperation.classList.add('indetermine');
+      barreOperation.removeAttribute('aria-valuenow');
+      if (barreOperationRemplissage) barreOperationRemplissage.style.width = '38%';
+    }
+    if (texte && zoneDepot) zoneDepot.textContent = texte;
+  }
+
+  function operationTerminee() {
+    if (!barreOperation) return;
+    clearTimeout(minuteurOperation);
+    minuteurOperation = setTimeout(function () {
+      barreOperation.hidden = true;
+      barreOperation.classList.remove('indetermine');
+      if (barreOperationRemplissage) barreOperationRemplissage.style.width = '0%';
+    }, 350);
   }
 
   function octetsDe(texte) {
@@ -84,6 +147,13 @@
 
   function credentials() { return API ? 'include' : 'same-origin'; }
 
+  // Un envoi de plusieurs heures ne doit pas être perdu par un F5 accidentel.
+  window.addEventListener('beforeunload', function (e) {
+    if (!envoiEnCours) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+
   // ── Modales ──
   function ouvrirModale(id) {
     const m = $(id);
@@ -93,16 +163,29 @@
   }
   function fermerModale(id) { $(id).classList.remove('visible'); }
 
+  function ajusterTailleApercu(delta) {
+    const modale = document.querySelector('#modale-apercu .modale-apercu');
+    if (!modale) return;
+    const rect = modale.getBoundingClientRect();
+    const minimum = Math.min(420, window.innerWidth - 32);
+    const maximum = window.innerWidth - 32;
+    const pas = Math.max(80, Math.round(rect.width * 0.12));
+    const largeur = Math.max(minimum, Math.min(maximum, Math.round(rect.width + delta * pas)));
+    modale.style.width = largeur + 'px';
+  }
+  $('apercu-reduire').addEventListener('click', function () { ajusterTailleApercu(-1); });
+  $('apercu-agrandir').addEventListener('click', function () { ajusterTailleApercu(1); });
+
   document.querySelectorAll('.modale-fond').forEach(function (fond) {
     fond.addEventListener('click', function (e) {
       if (e.target === fond) {
-        if (fond.id === 'modale-apercu') { detruireEditeur(); detruireLecteur(); }
+        if (fond.id === 'modale-apercu') { detruireEditeur(); detruireLecteur(); detruireDocument(); }
         fond.classList.remove('visible');
       }
     });
     fond.querySelectorAll('[data-fermer]').forEach(function (b) {
       b.addEventListener('click', function () {
-        if (fond.id === 'modale-apercu') { detruireEditeur(); detruireLecteur(); }
+        if (fond.id === 'modale-apercu') { detruireEditeur(); detruireLecteur(); detruireDocument(); }
         fond.classList.remove('visible');
       });
     });
@@ -110,7 +193,7 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       document.querySelectorAll('.modale-fond.visible').forEach(function (m) {
-        if (m.id === 'modale-apercu') { detruireEditeur(); detruireLecteur(); }
+        if (m.id === 'modale-apercu') { detruireEditeur(); detruireLecteur(); detruireDocument(); }
         m.classList.remove('visible');
       });
     }
@@ -138,11 +221,21 @@
 
   // ═════════ Navigation entre vues ═════════
 
+  /** La vue « stockage » n'existe que sur la version mobile (< 900px). */
+  function estMobile() {
+    try { return window.matchMedia('(max-width: 899px)').matches; }
+    catch { return true; }
+  }
+
   function activerVue(vue) {
+    if (!estAdmin() && (vue === 'partages' || vue === 'corbeille')) vue = 'fichiers';
+    if (vue === 'stockage' && !estMobile()) vue = 'fichiers';
     etat.vue = vue;
     $('vue-fichiers').hidden = vue !== 'fichiers';
     $('vue-partages').hidden = vue !== 'partages';
     $('vue-corbeille').hidden = vue !== 'corbeille';
+    const vueStockage = $('vue-stockage');
+    if (vueStockage) vueStockage.hidden = vue !== 'stockage';
     $('vue-parametres').hidden = vue !== 'parametres';
     $('outils-fichiers').style.display = vue === 'fichiers' ? '' : 'none';
     filAriane.style.display = vue === 'fichiers' ? '' : 'none';
@@ -152,12 +245,26 @@
     if (vue === 'fichiers') chargerFichiers();
     else if (vue === 'partages') chargerPartages();
     else if (vue === 'corbeille') chargerCorbeille();
+    else if (vue === 'stockage') chargerQuota();
     else if (vue === 'parametres') chargerParametres();
   }
 
   document.querySelectorAll('.sidebar-nav button').forEach(function (b) {
-    b.addEventListener('click', function () { activerVue(b.dataset.vue); });
+    b.addEventListener('click', function () {
+      if (b.dataset.vue === 'deconnexion') { deconnecter(); return; }
+      activerVue(b.dataset.vue);
+    });
   });
+
+  // En revenant sur grand écran, on quitte l'onglet mobile « Stockage ».
+  if (window.matchMedia) {
+    const mediaMobile = window.matchMedia('(max-width: 899px)');
+    const surChangementLargeur = function () {
+      if (!mediaMobile.matches && etat.vue === 'stockage') activerVue('fichiers');
+    };
+    if (mediaMobile.addEventListener) mediaMobile.addEventListener('change', surChangementLargeur);
+    else if (mediaMobile.addListener) mediaMobile.addListener(surChangementLargeur);
+  }
 
   // ═════════ Fil d'ariane ═════════
 
@@ -206,23 +313,55 @@
     try {
       const q = await api('/api/quota');
       etat.quota = q;
+      const pourcentage = Math.max(0, Math.min(100, Number(q.pourcentage) || 0));
+      const restant = q.disque
+        ? (q.restantOctets !== undefined ? q.restantOctets : q.disque.libreOctets)
+        : null;
+      const detailUtilisation = formaterTaille(q.utiliseOctets) + ' / ' + formaterTaille(q.quotaOctets)
+        + ' (' + pourcentage + ' %)';
+      const detailReste = q.disque
+        ? 'Reste : ' + formaterTaille(restant) + ' libres sur le disque'
+        : 'Disque de stockage indisponible';
+
+      // Jauge de la barre latérale (desktop).
       const remplissage = $('jauge-remplissage');
-      const barre = remplissage.parentElement;
-      remplissage.style.width = q.pourcentage + '%';
-      remplissage.classList.toggle('attention', q.pourcentage >= 75 && q.pourcentage < 95);
-      remplissage.classList.toggle('plein', q.pourcentage >= 95);
-      barre.setAttribute('aria-valuenow', String(q.pourcentage));
-      $('jauge-detail').textContent = formaterTaille(q.utiliseOctets) + ' / ' + formaterTaille(q.quotaOctets);
-      // Espace réellement disponible sur le disque (c'est le disque qui limite).
-      const detailDisque = $('jauge-disque');
-      if (detailDisque) {
-        if (q.disque) {
-          detailDisque.textContent = 'Reste : ' + formaterTaille(q.restantOctets !== undefined
-            ? q.restantOctets
-            : q.disque.libreOctets) + ' libres sur le disque';
-          detailDisque.title = q.disque.racine;
-        } else {
-          detailDisque.textContent = 'Disque de stockage indisponible';
+      if (remplissage) {
+        const barre = remplissage.parentElement;
+        remplissage.style.width = pourcentage + '%';
+        remplissage.classList.toggle('attention', pourcentage >= 75 && pourcentage < 95);
+        remplissage.classList.toggle('plein', pourcentage >= 95);
+        barre.setAttribute('aria-valuenow', String(pourcentage));
+        $('jauge-detail').textContent = detailUtilisation;
+        // Espace réellement disponible sur le disque (c'est le disque qui limite).
+        const detailDisque = $('jauge-disque');
+        if (detailDisque) {
+          detailDisque.textContent = detailReste;
+          if (q.disque) detailDisque.title = q.disque.racine;
+        }
+      }
+
+      // Jauge dédiée à l'onglet mobile « Stockage ».
+      const remplissageMobile = $('jauge-remplissage-mobile');
+      if (remplissageMobile) {
+        const barreMobile = $('jauge-mobile-barre') || remplissageMobile.parentElement;
+        remplissageMobile.style.width = pourcentage + '%';
+        remplissageMobile.classList.toggle('attention', pourcentage >= 75 && pourcentage < 95);
+        remplissageMobile.classList.toggle('plein', pourcentage >= 95);
+        if (barreMobile) barreMobile.setAttribute('aria-valuenow', String(pourcentage));
+        const restantMobile = $('stockage-restant-mobile');
+        if (restantMobile) {
+          restantMobile.textContent = q.disque
+            ? 'Reste : ' + formaterTaille(restant) + ' libres'
+            : 'Disque de stockage indisponible';
+          if (q.disque) restantMobile.title = q.disque.racine;
+        }
+        const detailMobile = $('stockage-detail-mobile');
+        if (detailMobile) detailMobile.textContent = 'Utilisé : ' + detailUtilisation;
+        const disqueMobile = $('stockage-disque-mobile');
+        if (disqueMobile) {
+          disqueMobile.textContent = q.disque
+            ? 'Disque : ' + q.disque.racine + ' — ' + formaterTaille(q.disque.totalOctets) + ' au total'
+            : 'Disque de stockage indisponible';
         }
       }
     } catch { /* jauge inchangée */ }
@@ -241,6 +380,7 @@
   }
 
   async function chargerCorbeille() {
+    if (!estAdmin()) return;
     try {
       const data = await api('/api/trash');
       rendreListeCorbeille(data.fichiers);
@@ -250,6 +390,7 @@
   }
 
   async function chargerPartages() {
+    if (!estAdmin()) return;
     try {
       const data = await api('/api/shares');
       rendreListePartages(data.partages, $('liste-partages-app'));
@@ -309,6 +450,10 @@
     if (t.startsWith('image/')) return 'image';
     if (t.startsWith('video/')) return 'video';
     if (t.startsWith('audio/')) return 'audio';
+    if (window.GC_Documents) {
+      const doc = window.GC_Documents.typeDocument(f.nom, t);
+      if (doc) return doc;
+    }
     if (t === 'application/pdf' || ext === 'pdf') return 'pdf';
     // Repli par extension quand le MIME est absent (application/octet-stream).
     if (EXT_VIDEO.has(ext)) return 'video';
@@ -324,6 +469,10 @@
     if (c === 'video') return '🎬';
     if (c === 'audio') return '🎵';
     if (c === 'pdf') return '📕';
+    if (c === 'word') return '📝';
+    if (c === 'powerpoint') return '📽';
+    if (c === 'excel') return '📊';
+    if (c === 'google') return '🌐';
     if (c === 'code') return '⌨';
     return '📎';
   }
@@ -406,6 +555,13 @@
       try { etat.lecteur.gcDetruire(); } catch { /* déjà détruit */ }
     }
     etat.lecteur = null;
+  }
+
+  function detruireDocument() {
+    if (etat.docEditeur && typeof etat.docEditeur.detruire === 'function') {
+      try { etat.docEditeur.detruire(); } catch { /* déjà détruit */ }
+    }
+    etat.docEditeur = null;
   }
 
   // ═════════ Rendu de la liste ═════════
@@ -502,12 +658,16 @@
 
     if (!f.estDossier) {
       actions.appendChild(btnAction('👀', 'Ouvrir', function () { ouvrirFichier(f); }));
-      actions.appendChild(btnAction('⬇', 'Télécharger', function () { telecharger(f); }));
-      actions.appendChild(btnAction('🔗', 'Partager', function () { ouvrirPartage(f); }));
+      if (estAdmin()) {
+        actions.appendChild(btnAction('⬇', 'Télécharger', function () { telecharger(f); }));
+      }
     }
-    actions.appendChild(btnAction('✏', 'Renommer', function () { ouvrirRenommer(f); }));
-    actions.appendChild(btnAction('📦', 'Déplacer', function () { ouvrirDeplacer(f); }));
-    actions.appendChild(btnAction('🗑', 'Supprimer', function () { ouvrirSupprimer(f); }, true));
+    if (estAdmin()) {
+      actions.appendChild(btnAction('🔗', 'Partager', function () { ouvrirPartage(f); }));
+      actions.appendChild(btnAction('✏', 'Renommer', function () { ouvrirRenommer(f); }));
+      actions.appendChild(btnAction('📦', 'Déplacer', function () { ouvrirDeplacer(f); }));
+      actions.appendChild(btnAction('🗑', 'Supprimer', function () { ouvrirSupprimer(f); }, true));
+    }
 
     tdActions.appendChild(actions);
     tr.appendChild(tdActions);
@@ -527,30 +687,30 @@
 
   // ═════════ Upload ═════════
 
-  function uploaderFichiers(fichiers) {
+  async function uploaderFichiers(fichiers) {
+    if (!estAdmin()) return;
     const liste = Array.from(fichiers);
     if (liste.length === 0) return;
     let succes = 0;
-    let reste = liste.length;
-
-    function finir() {
-      reste--;
-      if (reste === 0) termineUpload(succes, liste.length);
-    }
-
-    liste.forEach(function (f) {
-      if (f.size > MAX_OCTETS) {
-        window.GC_toast('« ' + f.name + ' » dépasse ' + formaterTaille(MAX_OCTETS) + ' — ignoré.', 'erreur');
-        finir();
-        return;
-      }
-      envoyerUnFichier(f)
-        .then(function () { succes++; })
-        .catch(function (err) {
+    envoiEnCours = true;
+    try {
+      for (let i = 0; i < liste.length; i++) {
+        const f = liste[i];
+        if (f.size > MAX_OCTETS) {
+          window.GC_toast('« ' + f.name + ' » dépasse ' + formaterTaille(MAX_OCTETS) + ' — ignoré.', 'erreur');
+          continue;
+        }
+        try {
+          await envoyerUnFichier(f, i + 1, liste.length);
+          succes++;
+        } catch (err) {
           window.GC_toast((err && err.message) || ('Échec de l\'envoi de ' + f.name), 'erreur');
-        })
-        .then(finir);
-    });
+        }
+      }
+    } finally {
+      envoiEnCours = false;
+    }
+    termineUpload(succes, liste.length);
   }
 
   /**
@@ -560,12 +720,22 @@
    *    qui les écrit DIRECTEMENT sur le disque,
    * 3) le serveur clôture : le fichier temporaire devient définitif.
    */
-  async function envoyerUnFichier(f) {
+  async function envoyerUnFichier(f, numero, nombre) {
+    const etiquette = nombre > 1 ? ' (' + numero + '/' + nombre + ')' : '';
+    operationProgression(0, 'Envoi de ' + f.name + etiquette + '… 0 %');
     const autorisation = await api('/api/files/upload', {
       method: 'POST',
       body: { nom: f.name, chemin: etat.chemin, taille: f.size, type: f.type }
     });
-    await envoyerVersDisque(autorisation.uploadUrl, f);
+    const deja = Math.max(0, Math.min(f.size, Number(autorisation.dejaRecu) || 0));
+    if (deja > 0) {
+      const pct = f.size ? Math.round((deja / f.size) * 100) : 0;
+      window.GC_toast('Reprise de l’envoi de « ' + f.name + ' » à ' + pct + ' %.', 'succes');
+    }
+    await envoyerVersDisque(autorisation.uploadUrl, autorisation.token, f, deja, function (pourcentage) {
+      operationProgression(pourcentage, 'Envoi de ' + f.name + etiquette + '… ' + Math.round(pourcentage) + ' %');
+    });
+    operationProgression(100, 'Finalisation de ' + f.name + '…');
     await api('/api/files/finalize', {
       method: 'POST',
       body: { cle: autorisation.cle, token: autorisation.token }
@@ -577,41 +747,77 @@
   // 32 Mo = marge confortable, et un envoi interrompu ne perd que 32 Mo.
   const TAILLE_MORCEAU = 32 * 1024 * 1024;
 
+  function pause(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  /** Position réellement acquise sur le serveur (octets écrits sur le disque). */
+  async function positionServeur(token) {
+    try {
+      const etatEnvoi = await api('/api/upload/' + token);
+      const recu = Number(etatEnvoi && etatEnvoi.recu);
+      return Number.isFinite(recu) ? recu : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Envoie le fichier sur le disque, morceau par morceau.
    * Chaque morceau est une requête PUT avec un en-tête Content-Range :
    * le serveur les écrit à la suite, dans l'ordre, sur le disque.
+   * En cas de coupure, on redemande au serveur la position acquise et on
+   * reprend automatiquement (plusieurs tentatives, avec attente croissante).
    */
-  function envoyerVersDisque(url, f) {
+  async function envoyerVersDisque(url, token, f, debut, onProgress) {
     const total = f.size;
-    const morceaux = [];
-    for (let debut = 0; debut < total; debut += TAILLE_MORCEAU) {
-      morceaux.push({ debut, fin: Math.min(debut + TAILLE_MORCEAU, total) });
+    let position = Math.max(0, Math.min(debut || 0, total));
+    if (onProgress && total) onProgress((position / total) * 100);
+    let echecs = 0;
+    while (position < total) {
+      const fin = Math.min(position + TAILLE_MORCEAU, total);
+      try {
+        await putMorceau(url, f.slice(position, fin), position, total, f, function (charges) {
+          if (onProgress && total) {
+            const pourcentage = Math.min(100, ((position + charges) / total) * 100);
+            onProgress(pourcentage);
+          }
+        });
+        position = fin;
+        echecs = 0;
+        if (onProgress && total) onProgress((position / total) * 100);
+      } catch (err) {
+        echecs++;
+        const serveur = await positionServeur(token);
+        if (serveur !== null && serveur > position) {
+          position = Math.min(total, serveur);
+          if (onProgress && total) onProgress((position / total) * 100);
+        }
+        if (echecs >= 12) {
+          throw new Error(
+            'Connexion instable : l’envoi est en pause à '
+            + (total ? Math.round((position / total) * 100) : 0)
+            + ' %. Renvoie le même fichier pour reprendre là où il s’est arrêté.'
+          );
+        }
+        await pause(Math.min(1000 * Math.pow(1.6, echecs), 15000));
+      }
     }
-    if (!morceaux.length) morceaux.push({ debut: 0, fin: 0 });
-    let envoyes = 0;
-    return morceaux.reduce(function (chaine, morceau) {
-      return chaine.then(function () {
-        return putMorceau(url, f.slice(morceau.debut, morceau.fin), morceau.debut, total, f)
-          .then(function () {
-            envoyes += morceau.fin - morceau.debut;
-            if (zoneDepot) {
-              zoneDepot.textContent = 'Écriture de ' + f.name + ' sur le disque… '
-                + Math.round((envoyes / total) * 100) + '%';
-            }
-          });
-      });
-    }, Promise.resolve());
   }
 
-  function putMorceau(url, morceau, debut, total, f) {
+  function putMorceau(url, morceau, debut, total, f, onProgress) {
     return new Promise(function (resolve, reject) {
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', url);
       // La session passe par le cookie HttpOnly : on reste sur la même origine.
       xhr.withCredentials = true;
       xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
-      xhr.setRequestHeader('Content-Range', 'bytes ' + debut + '-' + (debut + morceau.size - 1) + '/' + total);
+      if (morceau.size > 0) {
+        xhr.setRequestHeader('Content-Range', 'bytes ' + debut + '-' + (debut + morceau.size - 1) + '/' + total);
+      }
+      xhr.upload.addEventListener('progress', function (e) {
+        if (e.lengthComputable && onProgress) onProgress(e.loaded);
+      });
       xhr.addEventListener('load', function () {
         if (xhr.status >= 200 && xhr.status < 300) resolve();
         else reject(new Error("Échec de l'écriture sur le disque (" + xhr.status + ")."));
@@ -627,6 +833,7 @@
   }
 
   function termineUpload(succes, total) {
+    operationTerminee();
     if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
     if (succes > 0) {
       window.GC_toast(succes + '/' + total + ' fichier(s) envoyé(s).', 'succes');
@@ -634,9 +841,11 @@
     }
   }
 
-  $('btn-upload').addEventListener('click', function () { inputUpload.click(); });
+  $('btn-upload').addEventListener('click', function () {
+    if (estAdmin()) inputUpload.click();
+  });
   inputUpload.addEventListener('change', function () {
-    uploaderFichiers(inputUpload.files);
+    if (estAdmin()) uploaderFichiers(inputUpload.files);
     inputUpload.value = '';
   });
 
@@ -647,9 +856,11 @@
     zoneDepot.addEventListener(ev, function (e) { e.preventDefault(); zoneDepot.classList.remove('survol'); });
   });
   zoneDepot.addEventListener('drop', function (e) {
-    if (e.dataTransfer && e.dataTransfer.files) uploaderFichiers(e.dataTransfer.files);
+    if (estAdmin() && e.dataTransfer && e.dataTransfer.files) uploaderFichiers(e.dataTransfer.files);
   });
-  zoneDepot.addEventListener('click', function () { inputUpload.click(); });
+  zoneDepot.addEventListener('click', function () {
+    if (estAdmin()) inputUpload.click();
+  });
 
   // ═════════ Recherche & tri ═════════
 
@@ -669,6 +880,7 @@
   // ═════════ Dossier : création ═════════
 
   $('btn-dossier').addEventListener('click', function () {
+    if (!estAdmin()) return;
     $('input-dossier').value = '';
     ouvrirModale('modale-dossier');
   });
@@ -688,6 +900,7 @@
   // ═════════ Renommer ═════════
 
   function ouvrirRenommer(f) {
+    if (!estAdmin()) return;
     etat.fichierCourant = f;
     $('input-renommer').value = f.nom;
     ouvrirModale('modale-renommer');
@@ -708,6 +921,7 @@
   // ═════════ Déplacer ═════════
 
   function ouvrirDeplacer(f) {
+    if (!estAdmin()) return;
     etat.fichierCourant = f;
     $('input-deplacer').value = f.chemin || '/';
     ouvrirModale('modale-deplacer');
@@ -728,18 +942,23 @@
   // ═════════ Supprimer (corbeille) ═════════
 
   function ouvrirSupprimer(f) {
+    if (!estAdmin()) return;
     etat.fichierCourant = f;
     demanderConfirmation(
       'Mettre à la corbeille ?',
       '« ' + f.nom + ' » sera purgé définitivement après 30 jours. Tu peux le restaurer d\'ici là.',
       'Mettre à la corbeille',
       async function () {
+        operationIndeterminee('Mise à la corbeille…');
         try {
           await api('/api/files/' + f.id, { method: 'DELETE' });
           window.GC_toast('Envoyé à la corbeille.', 'succes');
           chargerFichiers();
         } catch (err) {
           window.GC_toast(err.message, 'erreur');
+        } finally {
+          operationTerminee();
+          if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
         }
       }
     );
@@ -765,14 +984,19 @@
     vider(zone);
     detruireEditeur();
     detruireLecteur();
+    detruireDocument();
     $('apercu-enregistrer').hidden = true;
     $('apercu-enregistrer').disabled = true;
     $('pied-apercu').hidden = true;
     $('pied-apercu').textContent = '';
     $('apercu-telecharger').href = API + '/api/files/' + f.id + '/download';
+    $('apercu-telecharger').hidden = !estAdmin();
 
     const url = API + '/api/files/' + f.id + '/content';
     const kind = classerFichier(f);
+    const estMedia = kind === 'video' || kind === 'audio';
+    $('apercu-reduire').hidden = !estMedia;
+    $('apercu-agrandir').hidden = !estMedia;
 
     if (kind === 'image') {
       const img = document.createElement('img');
@@ -780,7 +1004,14 @@
       img.alt = 'Aperçu de ' + f.nom;
       zone.appendChild(img);
     } else if ((kind === 'video' || kind === 'audio') && window.GC_lecteur) {
-      etat.lecteur = window.GC_lecteur.creer(kind, url, f.nom);
+      const base = API + '/api/files/' + f.id;
+      etat.lecteur = window.GC_lecteur.creer(kind, url, f.nom, {
+        mediaUrl: base + '/media',
+        streamUrl: base + '/stream',
+        prepareUrl: base + '/stream/prepare',
+        statusUrl: base + '/stream/status',
+        subtitleUrl: base + '/subtitles/'
+      });
       zone.appendChild(etat.lecteur);
     } else if (kind === 'video') {
       const v = document.createElement('video');
@@ -794,6 +1025,9 @@
       a.src = url;
       a.className = 'audio-apercu';
       zone.appendChild(a);
+    } else if ((kind === 'pdf' || kind === 'word' || kind === 'powerpoint' || kind === 'excel' || kind === 'google')
+      && window.GC_Documents) {
+      ouvrirDocument(f, url, kind);
     } else if (kind === 'pdf') {
       const iframe = document.createElement('iframe');
       iframe.src = url;
@@ -808,6 +1042,60 @@
       zone.appendChild(p);
     }
     ouvrirModale('modale-apercu');
+  }
+
+  async function ouvrirDocument(f, url, kind) {
+    const zone = $('contenu-apercu');
+    const pied = $('pied-apercu');
+    const btn = $('apercu-enregistrer');
+    zone.textContent = 'Chargement du document…';
+    pied.hidden = false;
+    pied.textContent = 'Chargement…';
+    try {
+      const r = await fetch(url, { credentials: credentials() });
+      if (!r.ok) {
+        const data = await r.json().catch(function () { return {}; });
+        throw new Error(data.error || 'Lecture impossible.');
+      }
+      const octets = new Uint8Array(await r.arrayBuffer());
+      if (etat.fichierCourant !== f) return;
+      vider(zone);
+      const lectureSeule = !estAdmin();
+      const editeurDoc = window.GC_Documents.creerEditeur({
+        conteneur: zone,
+        nom: f.nom,
+        mime: f.type || '',
+        octets: octets,
+        type: kind,
+        lectureSeule: lectureSeule,
+        onModification: function (estModifie) {
+          if (!estAdmin() || etat.docEditeur !== editeurDoc) return;
+          const b = $('apercu-enregistrer');
+          b.hidden = false;
+          b.disabled = !estModifie;
+        }
+      });
+      etat.docEditeur = editeurDoc;
+      if (kind === 'google') {
+        btn.hidden = true;
+        pied.textContent = 'Raccourci Google Drive — exportez le document en .docx, .pptx ou .xlsx pour l’éditer ici.';
+      } else if (lectureSeule) {
+        btn.hidden = true;
+        pied.textContent = 'Lecture seule — ' + formaterTaille(octets.length);
+      } else {
+        btn.hidden = false;
+        btn.disabled = true;
+        pied.textContent = formaterTaille(octets.length) + ' · modifiez puis cliquez sur « Enregistrer »';
+      }
+    } catch (err) {
+      if (etat.fichierCourant !== f) return;
+      vider(zone);
+      const p = document.createElement('p');
+      p.className = 'apercu-indispo';
+      p.textContent = err.message || 'Aperçu indisponible.';
+      zone.appendChild(p);
+      pied.hidden = true;
+    }
   }
 
   async function ouvrirEditeur(f, url) {
@@ -833,18 +1121,19 @@
         minimap: { enabled: true },
         scrollBeyondLastLine: false,
         tabSize: 2,
-        renderWhitespace: 'selection'
+        renderWhitespace: 'selection',
+        readOnly: !estAdmin()
       });
       etat.texteOriginal = texte;
       const taille = octetsDe(texte);
       const btn = $('apercu-enregistrer');
-      const trop = taille > MAX_OCTETS;
+      const trop = taille > MAX_OCTETS || !estAdmin();
       btn.hidden = trop;
       btn.disabled = true;
       const pied = $('pied-apercu');
       pied.hidden = false;
       pied.textContent = 'Langage : ' + langueDe(f.nom) + ' · ' + formaterTaille(taille) +
-        (trop ? ' — trop volumineux pour être édité en ligne.' : '');
+        (trop ? ' — lecture seule.' : '');
       etat.editeur.onDidChangeModelContent(function () {
         btn.disabled = etat.editeur.getValue() === etat.texteOriginal;
       });
@@ -854,8 +1143,37 @@
   }
 
   $('apercu-enregistrer').addEventListener('click', async function () {
-    if (!etat.editeur || !etat.fichierCourant) return;
+    if (!estAdmin() || !etat.fichierCourant) return;
     const btn = $('apercu-enregistrer');
+
+    if (etat.docEditeur) {
+      const doc = etat.docEditeur;
+      if (!doc.estModifie()) return;
+      btn.disabled = true;
+      try {
+        const octets = await doc.obtenirOctets();
+        const r = await fetch(API + '/api/files/' + etat.fichierCourant.id + '/document', {
+          method: 'PUT',
+          credentials: credentials(),
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: octets
+        });
+        const data = await r.json().catch(function () { return {}; });
+        if (!r.ok) throw new Error(data.error || 'Enregistrement impossible.');
+        doc.marquerEnregistre();
+        if (data.fichier) etat.fichierCourant.taille = data.fichier.taille;
+        const pied = $('pied-apercu');
+        if (pied) pied.textContent = formaterTaille(data.fichier ? data.fichier.taille : octets.length) + ' · enregistré';
+        window.GC_toast('Document enregistré.', 'succes');
+        chargerFichiers();
+      } catch (err) {
+        btn.disabled = !doc.estModifie();
+        window.GC_toast(err.message, 'erreur');
+      }
+      return;
+    }
+
+    if (!etat.editeur) return;
     btn.disabled = true;
     const texte = etat.editeur.getValue();
     try {
@@ -883,21 +1201,36 @@
   // ═════════ Partage ═════════
 
   function libelleExpiration(p) {
-    if (p.expire) return 'Expiré / révoqué' + (p.expireLe ? ' — ' + formaterDate(p.expireLe) : '');
+    if (p.revoque) return 'Révoqué';
+    if (p.expire) return 'Expiré' + (p.expireLe ? ' — ' + formaterDate(p.expireLe) : '');
     if (!p.expireLe) return "N'expire jamais";
     return 'Expire le ' + formaterDate(p.expireLe);
   }
 
+  function badgeModifiable() {
+    const badge = document.createElement('span');
+    badge.className = 'badge-modifiable';
+    badge.textContent = 'modifiable';
+    badge.title = 'Toute personne disposant du lien peut modifier le contenu';
+    return badge;
+  }
+
   function ouvrirPartage(f) {
+    if (!estAdmin() || !f || f.supprimeLe) return;
     etat.fichierCourant = f;
-    $('partager-nom').textContent = f.nom;
+    $('partager-nom').textContent = (f.estDossier ? 'Dossier : ' : 'Fichier : ') + f.nom;
+    $('input-modifiable').checked = false;
+    $('partager-cible').textContent = f.estDossier ? 'ce dossier et y envoyer des fichiers' : 'ce fichier';
+    $('modifiable-detail').textContent = f.estDossier
+      ? 'Le destinataire pourra ouvrir et modifier les fichiers du dossier, et en ajouter.'
+      : 'Le destinataire pourra ouvrir et modifier ce fichier ; les modifications sont enregistrées sur le serveur.';
     $('lien-cree').hidden = true;
     ouvrirModale('modale-partager');
     chargerPartagesModale();
   }
 
   async function chargerPartagesModale() {
-    if (!etat.fichierCourant) return;
+    if (!estAdmin() || !etat.fichierCourant) return;
     const zone = $('liste-partages-modale');
     vider(zone);
     try {
@@ -917,22 +1250,21 @@
         texte.className = p.expire ? 'mort' : '';
         texte.textContent = libelleExpiration(p);
         item.appendChild(texte);
-        if (!p.expire) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn-icone danger';
-          btn.textContent = 'Révoquer';
-          btn.addEventListener('click', async function () {
-            try {
-              await api('/api/shares/' + p.id, { method: 'DELETE' });
-              window.GC_toast('Lien révoqué.', 'succes');
-              chargerPartagesModale();
-            } catch (err) {
-              window.GC_toast(err.message, 'erreur');
-            }
-          });
-          item.appendChild(btn);
-        }
+        if (p.modifiable) item.appendChild(badgeModifiable());
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-icone danger';
+        btn.textContent = p.expire ? 'Supprimer' : 'Révoquer';
+        btn.addEventListener('click', async function () {
+          try {
+            await api('/api/shares/' + p.id, { method: 'DELETE' });
+            window.GC_toast(p.expire ? 'Lien supprimé.' : 'Lien révoqué.', 'succes');
+            chargerPartagesModale();
+          } catch (err) {
+            window.GC_toast(err.message, 'erreur');
+          }
+        });
+        item.appendChild(btn);
         zone.appendChild(item);
       });
     } catch (err) {
@@ -941,13 +1273,17 @@
   }
 
   $('creer-partage').addEventListener('click', async function () {
-    if (!etat.fichierCourant) return;
+    if (!estAdmin() || !etat.fichierCourant) return;
     const valeur = $('input-expiration').value;
     const heures = valeur === 'jamais' ? 'jamais' : Number(valeur);
     try {
       const data = await api('/api/shares', {
         method: 'POST',
-        body: { fileId: etat.fichierCourant.id, heures: heures }
+        body: {
+          fileId: etat.fichierCourant.id,
+          heures: heures,
+          modifiable: $('input-modifiable').checked
+        }
       });
       $('texte-lien').textContent = data.partage.url;
       $('lien-cree').hidden = false;
@@ -975,7 +1311,7 @@
     if (partages.length === 0) {
       const p = document.createElement('p');
       p.className = 'vide';
-      p.textContent = 'Aucun lien de partage. Utilise 🔗 sur un fichier.';
+      p.textContent = 'Aucun lien de partage. Utilise 🔗 sur un fichier ou un dossier.';
       zone.appendChild(p);
       return;
     }
@@ -985,27 +1321,29 @@
     partages.forEach(function (p) {
       const tr = document.createElement('tr');
       const tdNom = document.createElement('td');
-      tdNom.textContent = p.nom;
+      tdNom.appendChild(document.createTextNode((p.estDossier ? '📁 ' : '') + p.nom));
+      if (p.modifiable) {
+        tdNom.appendChild(document.createTextNode(' '));
+        tdNom.appendChild(badgeModifiable());
+      }
       const tdExpire = document.createElement('td');
-      tdExpire.textContent = p.expire ? 'inactif' : (p.expireLe ? formaterDate(p.expireLe) : "n'expire jamais");
+      tdExpire.textContent = p.expire ? 'expiré' : (p.expireLe ? formaterDate(p.expireLe) : "n'expire jamais");
       const tdAction = document.createElement('td');
       tdAction.style.textAlign = 'right';
-      if (!p.expire) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn-icone danger';
-        btn.textContent = 'Révoquer';
-        btn.addEventListener('click', async function () {
-          try {
-            await api('/api/shares/' + p.id, { method: 'DELETE' });
-            window.GC_toast('Révoqué.', 'succes');
-            chargerPartages();
-          } catch (err) {
-            window.GC_toast(err.message, 'erreur');
-          }
-        });
-        tdAction.appendChild(btn);
-      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-icone danger';
+      btn.textContent = p.expire ? 'Supprimer' : 'Révoquer';
+      btn.addEventListener('click', async function () {
+        try {
+          await api('/api/shares/' + p.id, { method: 'DELETE' });
+          window.GC_toast(p.expire ? 'Supprimé.' : 'Révoqué.', 'succes');
+          chargerPartages();
+        } catch (err) {
+          window.GC_toast(err.message, 'erreur');
+        }
+      });
+      tdAction.appendChild(btn);
       tr.appendChild(tdNom);
       tr.appendChild(tdExpire);
       tr.appendChild(tdAction);
@@ -1051,6 +1389,7 @@
       btnRestaurer.className = 'btn btn-bleu btn-petit';
       btnRestaurer.textContent = 'Restaurer';
       btnRestaurer.addEventListener('click', async function () {
+        operationIndeterminee('Restauration…');
         try {
           await api('/api/files/' + f.id + '/restore', { method: 'POST' });
           window.GC_toast('Restauré.', 'succes');
@@ -1058,6 +1397,9 @@
           chargerQuota();
         } catch (err) {
           window.GC_toast(err.message, 'erreur');
+        } finally {
+          operationTerminee();
+          if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
         }
       });
 
@@ -1071,6 +1413,7 @@
           '« ' + f.nom + ' » sera effacé pour de bon. Cette action est irréversible.',
           'Supprimer pour de bon',
           async function () {
+            operationIndeterminee('Suppression définitive…');
             try {
               await api('/api/files/' + f.id + '?definitif=1', { method: 'DELETE' });
               window.GC_toast('Supprimé définitivement.', 'succes');
@@ -1078,6 +1421,9 @@
               chargerQuota();
             } catch (err) {
               window.GC_toast(err.message, 'erreur');
+            } finally {
+              operationTerminee();
+              if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
             }
           }
         );
@@ -1096,11 +1442,13 @@
   }
 
   $('btn-vider-corbeille').addEventListener('click', function () {
+    if (!estAdmin()) return;
     demanderConfirmation(
       'Vider la corbeille ?',
       'Tous les éléments de la corbeille seront effacés définitivement. Action irréversible.',
       'Tout supprimer',
       async function () {
+        operationIndeterminee('Suppression de la corbeille…');
         try {
           const r = await api('/api/trash/vider', { method: 'POST' });
           window.GC_toast((r.supprimes || 0) + ' élément(s) supprimé(s) définitivement.', 'succes');
@@ -1108,6 +1456,9 @@
           chargerQuota();
         } catch (err) {
           window.GC_toast(err.message, 'erreur');
+        } finally {
+          operationTerminee();
+          if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
         }
       }
     );
@@ -1120,12 +1471,14 @@
     try {
       const me = await api('/api/auth/me');
       etat.moi = me;
+      appliquerRole(me.role || 'admin');
       $('param-email').value = me.identifiant || me.email || '';
       const quota = etat.quota || await api('/api/quota');
       etat.quota = quota;
       const ul = $('meta-compte');
       vider(ul);
       [
+        ['Rôle', me.role === 'lecteur' ? 'Lecteur (lecture seule)' : 'Administrateur'],
         ['Compte créé le', formaterDate(me.createdAt)],
         ['Identifiant', me.identifiant || me.email || '—'],
         ['Espace utilisé', formaterTaille(quota.utiliseOctets) + ' / ' + formaterTaille(quota.quotaOctets) + ' (' + quota.pourcentage + ' %)'],
@@ -1187,9 +1540,22 @@
     majApercuApparence();
   }
 
+  let minuteurApparence;
+
+  /** Sauvegarde le design sur le compte (persiste entre navigateurs/appareils). */
+  function sauvegarderApparence() {
+    clearTimeout(minuteurApparence);
+    minuteurApparence = setTimeout(function () {
+      const o = window.GC_apparence.lire();
+      api('/api/preferences/apparence', { method: 'PUT', body: o })
+        .catch(function () { /* hors ligne : le localStorage reste la copie locale */ });
+    }, 400);
+  }
+
   function appliquerApparence(modif) {
     window.GC_apparence.appliquer(modif);
     rafraichirControlesApparence();
+    sauvegarderApparence();
     if (etat.editeur) {
       try {
         etat.editeur.updateOptions({ theme: document.documentElement.getAttribute('data-theme') === 'sombre' ? 'vs-dark' : 'vs-light' });
@@ -1239,6 +1605,7 @@
   $('btn-reset-apparence').addEventListener('click', function () {
     window.GC_apparence.reinitialiser();
     rafraichirControlesApparence();
+    sauvegarderApparence();
     window.GC_toast('Design réinitialisé.', 'succes');
   });
 
@@ -1249,24 +1616,52 @@
     window.location.href = 'login.html';
   }
   $('btn-deconnexion').addEventListener('click', deconnecter);
-  const btnDeconnexionMobile = $('btn-deconnexion-mobile');
-  if (btnDeconnexionMobile) btnDeconnexionMobile.addEventListener('click', deconnecter);
+  // La déconnexion mobile est un onglet de la barre de navigation : son clic
+  // est géré par l'écouteur global des boutons .sidebar-nav (data-vue="deconnexion").
 
   // ═════════ Démarrage ═════════
+
+  /** Prévient s'il reste des envois interrompus (reprise possible). */
+  async function signalerEnvoisInterrompus() {
+    try {
+      const r = await api('/api/uploads');
+      const envois = (r && r.envois) || [];
+      if (!envois.length) return;
+      const e = envois[0];
+      const pct = e.total ? Math.round((e.recu / e.total) * 100) : 0;
+      window.GC_toast(
+        'Envoi interrompu : « ' + e.nom + ' » à ' + pct + ' %. Renvoie le même fichier pour reprendre.',
+        'erreur'
+      );
+    } catch { /* silencieux */ }
+  }
 
   (async function demarrer() {
     try {
       const sante = await fetch(API + '/api/health', { credentials: credentials() })
         .then(function (r) { return r.json(); });
-      if (sante && sante.maxFichierOctets) MAX_OCTETS = sante.maxFichierOctets;
+      if (sante && Object.prototype.hasOwnProperty.call(sante, 'maxFichierOctets')) {
+        // JSON ne sait pas représenter Infinity : null signifie « aucune limite ».
+        MAX_OCTETS = sante.maxFichierOctets == null ? Infinity : sante.maxFichierOctets;
+      }
     } catch { /* valeur par défaut */ }
     if (zoneDepot) zoneDepot.textContent = texteZoneDepot();
     try {
       const me = await api('/api/auth/me');
       etat.moi = me;
+      appliquerRole(me.role || 'admin');
       $('email-user').textContent = me.identifiant || me.email || '';
+      if (me.apparence) {
+        window.GC_apparence.appliquer(me.apparence);
+        rafraichirControlesApparence();
+      } else {
+        let local = null;
+        try { local = localStorage.getItem('gc-apparence') || localStorage.getItem('gc-theme'); } catch { /* mode privé */ }
+        if (local) sauvegarderApparence();
+      }
     } catch { /* redirection login déjà lancée */ }
     rendreFilAriane();
     activerVue('fichiers');
+    signalerEnvoisInterrompus();
   })();
 })();

@@ -4,41 +4,49 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0000f2">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
   <meta name="robots" content="noindex">
   <title>Mon cloud — GiveCloud</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="vendor/plyr/plyr.css?v=3.8.4">
+  <link rel="stylesheet" href="css/style.css?v=20261230-1">
+  <link rel="stylesheet" href="css/documents.css?v=20261229-1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230000f2'/%3E%3Cpath d='M8 18c0-4.4 3.6-8 8-8s8 3.6 8 8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='22' r='3' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
 
+  <!-- Barre de progression globale (envoi / corbeille) -->
+  <div class="barre-operation" id="barre-operation" hidden role="progressbar" aria-label="Progression de l'opération" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div id="barre-operation-remplissage"></div>
+  </div>
+
   <!-- Barre mobile (visible < 900px) -->
   <div class="barre-mobile-app">
-    <a class="sidebar-logo" href="index.html" style="font-size:1rem"><span class="pastille" aria-hidden="true"></span>GC</a>
+    <a class="sidebar-logo" href="app.html" style="font-size:1rem"><span class="pastille" aria-hidden="true"></span>GC</a>
     <nav class="sidebar-nav" aria-label="Sections (mobile)">
       <button type="button" data-vue="fichiers" class="actif">Fichiers</button>
-      <button type="button" data-vue="partages">Partages</button>
-      <button type="button" data-vue="corbeille">Corbeille</button>
+      <button type="button" data-vue="partages" data-admin>Partages</button>
+      <button type="button" data-vue="corbeille" data-admin>Corbeille</button>
+      <button type="button" data-vue="stockage" class="onglet-stockage-mobile">Stockage</button>
       <button type="button" data-vue="parametres">Réglages</button>
+      <button type="button" data-vue="deconnexion" class="onglet-deconnexion" id="btn-deconnexion-mobile">Déconnexion</button>
     </nav>
-    <button class="btn-icone" id="btn-deconnexion-mobile" type="button" title="Se déconnecter" aria-label="Se déconnecter" style="background:rgba(255,255,255,.15); border-color:transparent; color:#fff">⏻</button>
   </div>
 
   <div class="app">
     <!-- ═════════ Sidebar bleue ═════════ -->
     <aside class="sidebar">
-      <a class="sidebar-logo" href="index.html"><span class="pastille" aria-hidden="true"></span>GiveCloud</a>
+      <a class="sidebar-logo" href="app.html"><span class="pastille" aria-hidden="true"></span>GiveCloud</a>
       <nav class="sidebar-nav" aria-label="Sections">
         <button type="button" data-vue="fichiers" class="actif">
           <span aria-hidden="true">📁</span> Fichiers
         </button>
-        <button type="button" data-vue="partages">
+        <button type="button" data-vue="partages" data-admin>
           <span aria-hidden="true">🔗</span> Partages
         </button>
-        <button type="button" data-vue="corbeille">
+        <button type="button" data-vue="corbeille" data-admin>
           <span aria-hidden="true">🗑</span> Corbeille
         </button>
         <button type="button" data-vue="parametres">
@@ -74,16 +82,16 @@
             <option value="taille">Taille</option>
             <option value="creeLe">Date</option>
           </select>
-          <button class="btn btn-contour btn-petit" id="btn-dossier" type="button">+ Dossier</button>
-          <button class="btn btn-bleu btn-petit" id="btn-upload" type="button">↑ Envoyer</button>
-          <input type="file" id="input-upload" multiple class="sr-only" aria-hidden="true" tabindex="-1">
+          <button class="btn btn-contour btn-petit" id="btn-dossier" type="button" data-admin>+ Dossier</button>
+          <button class="btn btn-bleu btn-petit" id="btn-upload" type="button" data-admin>↑ Envoyer</button>
+          <input type="file" id="input-upload" multiple data-admin class="sr-only" aria-hidden="true" tabindex="-1">
         </div>
       </header>
 
       <main class="zone-contenu" id="zone-contenu">
         <!-- ═══ Vue : fichiers ═══ -->
         <section id="vue-fichiers" aria-label="Mes fichiers">
-          <div class="zone-depot-app" id="zone-depot-app">
+          <div class="zone-depot-app" id="zone-depot-app" data-admin>
             Glisse tes fichiers ici ou clique sur « Envoyer »
           </div>
           <div id="conteneur-liste"></div>
@@ -99,9 +107,22 @@
         <section id="vue-corbeille" hidden aria-label="Corbeille">
           <div class="barre-titre-vue">
             <p class="label-mono">// corbeille — purge automatique après 30 jours</p>
-            <button class="btn btn-danger btn-petit" id="btn-vider-corbeille" type="button">Vider la corbeille</button>
+            <button class="btn btn-danger btn-petit" id="btn-vider-corbeille" data-admin type="button">Vider la corbeille</button>
           </div>
           <div id="liste-corbeille"></div>
+        </section>
+
+        <!-- ═══ Vue : stockage (mobile uniquement) ═══ -->
+        <section id="vue-stockage" hidden aria-label="Stockage" class="vue-mobile-seulement">
+          <p class="label-mono">// stockage du disque</p>
+          <div class="carte-stockage-mobile">
+            <div class="jauge-barre jauge-barre-mobile" id="jauge-mobile-barre" role="progressbar" aria-label="Espace disque utilisé" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="jauge-remplissage-mobile"></div>
+            </div>
+            <div class="stockage-restant" id="stockage-restant-mobile">—</div>
+            <div class="detail" id="stockage-detail-mobile">—</div>
+            <div class="detail" id="stockage-disque-mobile">—</div>
+          </div>
         </section>
 
         <!-- ═══ Vue : paramètres ═══ -->
@@ -253,6 +274,13 @@
           <option value="jamais">Jamais (illimité)</option>
         </select>
       </div>
+      <div class="champ">
+        <label class="case-modifiable" for="input-modifiable">
+          <input type="checkbox" id="input-modifiable">
+          <span>J'accepte que la personne obtenant ce lien a le droit de modifier <strong id="partager-cible">ce contenu</strong>.</span>
+        </label>
+        <p class="aide-modifiable" id="modifiable-detail"></p>
+      </div>
       <button class="btn btn-bleu btn-petit" type="button" id="creer-partage">Créer le lien</button>
       <div id="lien-cree" hidden>
         <div class="lien-partage">
@@ -270,13 +298,15 @@
 
   <!-- Visionneuse universelle + éditeur de code -->
   <div class="modale-fond" id="modale-apercu" role="dialog" aria-modal="true" aria-labelledby="titre-apercu">
-    <div class="modale modale-apercu">
+    <div class="modale modale-apercu" title="Redimensionnable : glissez le coin inférieur droit">
       <div class="entete-apercu">
         <h2 id="titre-apercu">Aperçu</h2>
         <div class="outils-apercu">
           <button class="btn btn-bleu btn-petit" type="button" id="apercu-enregistrer" hidden>Enregistrer</button>
+          <button class="btn btn-contour btn-petit" type="button" id="apercu-reduire" title="Réduire le lecteur" aria-label="Réduire le lecteur" hidden>−</button>
+          <button class="btn btn-contour btn-petit" type="button" id="apercu-agrandir" title="Agrandir le lecteur" aria-label="Agrandir le lecteur" hidden>+</button>
           <a class="btn btn-contour btn-petit" id="apercu-telecharger" href="#" download>Télécharger</a>
-          <button class="btn btn-contour btn-petit" type="button" id="apercu-partager">Partager</button>
+          <button class="btn btn-contour btn-petit" type="button" id="apercu-partager" data-admin>Partager</button>
           <button class="btn btn-contour btn-petit" type="button" data-fermer>Fermer</button>
         </div>
       </div>
@@ -299,9 +329,11 @@
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
-  <script src="js/theme.js" defer></script>
-  <script src="js/config.js" defer></script>
-  <script src="js/lecteur.js" defer></script>
-  <script src="js/app.js" defer></script>
+  <script src="js/theme.js?v=20261115-5" defer></script>
+  <script src="js/config.js?v=20261115-5" defer></script>
+  <script src="vendor/plyr/plyr.polyfilled.min.js?v=3.8.4" defer></script>
+  <script src="js/lecteur.js?v=20261115-5" defer></script>
+  <script src="js/documents.js?v=20261229-1" defer></script>
+  <script src="js/app.js?v=20261230-1" defer></script>
 </body>
 </html>
