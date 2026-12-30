@@ -89,7 +89,7 @@
     });
   }
 
-  function ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, boutonEnregistrer, enregistrerOctets) {
+  function ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, boutonEnregistrer, enregistrerOctets, lectureSeule) {
     if (!window.GC_Documents || !window.GC_Documents.appMarianSpace) return false;
     var app = window.GC_Documents.appMarianSpace(nom, mime);
     if (!app) return false;
@@ -99,7 +99,7 @@
     boutonM.type = 'button';
     boutonM.id = 'gc-marian-btn';
     boutonM.addEventListener('click', function () {
-      var options = {};
+      var options = { lectureSeule: Boolean(lectureSeule) };
       if (typeof enregistrerOctets === 'function') {
         options.onEnregistrer = function (donnees) {
           definirStatut('Enregistrement…');
@@ -138,18 +138,22 @@
   async function initEditeur() {
     var zone = document.getElementById('gc-editeur');
     var bouton = document.getElementById('gc-enregistrer');
-    if (!zone || !bouton) return;
+    if (!zone) return;
+    var lectureSeule = racine.dataset.mode === 'lecteur';
     var token = racine.dataset.token || '';
     var id = racine.dataset.id || '';
     var nom = racine.dataset.nom || 'fichier';
     var mime = racine.dataset.type || '';
-    var urlContenu = '/api/s/' + encodeURIComponent(token) + '/file/' + encodeURIComponent(id) + '/content';
+    var urlFichier = '/api/s/' + encodeURIComponent(token) + '/file/' + encodeURIComponent(id);
+    var urlContenu = urlFichier + '/content';
+    var urlLecture = lectureSeule ? urlFichier : urlContenu;
     var editeur = null;
     var zoneTexte = null;
     var texteInitial = '';
     var enCours = false;
 
     function majBouton(estModifie) {
+      if (!bouton) return;
       bouton.disabled = !estModifie;
       if (estModifie) definirStatut('Modifié — non enregistré.');
       else definirStatut('');
@@ -168,7 +172,7 @@
       });
     }
 
-    bouton.addEventListener('click', async function () {
+    if (bouton) bouton.addEventListener('click', async function () {
       if (enCours) return;
       enCours = true;
       bouton.disabled = true;
@@ -208,7 +212,7 @@
     });
 
     try {
-      var rep = await fetch(urlContenu);
+      var rep = await fetch(urlLecture);
       if (!rep.ok) {
         var errData = await rep.json().catch(function () { return {}; });
         throw new Error(errData.error || 'Lecture impossible.');
@@ -216,26 +220,39 @@
       var octets = new Uint8Array(await rep.arrayBuffer());
       var typeDoc = window.GC_Documents ? window.GC_Documents.typeDocument(nom, mime) : null;
       if (typeDoc && window.GC_Documents) {
-        ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton, enregistrerOctets);
+        ajouterBoutonMarianSpace(
+          nom,
+          mime,
+          octets,
+          definirStatut,
+          bouton,
+          lectureSeule ? null : enregistrerOctets,
+          lectureSeule
+        );
         var powerpointLectureSeule = typeDoc === 'powerpoint';
-        if (powerpointLectureSeule) {
-          bouton.hidden = true;
+        if (powerpointLectureSeule && bouton) bouton.hidden = true;
+        if (powerpointLectureSeule && !lectureSeule) {
           var sousTitre = document.querySelector('.gc-sous-titre');
           if (sousTitre) sousTitre.textContent = 'Fichier partagé — lecture seule (aperçu des diapositives)';
-          definirStatut('Lecture seule — aperçu des diapositives.');
         }
-        editeur = window.GC_Documents.creerEditeur({
+        if (powerpointLectureSeule) {
+          definirStatut('Lecture seule — aperçu des diapositives.');
+        } else if (lectureSeule) {
+          definirStatut('Lecture seule — consultation uniquement.');
+        }
+        var optionsEditeur = {
           conteneur: zone,
           nom: nom,
           mime: mime,
           octets: octets,
-          lectureSeule: powerpointLectureSeule,
-          onEnregistrer: enregistrerOctets,
+          lectureSeule: lectureSeule || powerpointLectureSeule,
           onModification: function (est) {
-            if (powerpointLectureSeule) return;
+            if (lectureSeule || powerpointLectureSeule) return;
             if (!enCours) majBouton(est);
           }
-        });
+        };
+        if (!lectureSeule) optionsEditeur.onEnregistrer = enregistrerOctets;
+        editeur = window.GC_Documents.creerEditeur(optionsEditeur);
         return;
       }
       if (estTexte(nom, mime)) {
@@ -243,14 +260,18 @@
         var ta = document.createElement('textarea');
         ta.className = 'gc-texte-editeur';
         ta.spellcheck = false;
+        ta.readOnly = lectureSeule;
         var texte = new TextDecoder('utf-8').decode(octets);
         ta.value = texte;
         texteInitial = texte;
-        ta.addEventListener('input', function () {
-          var modifie = ta.value !== texteInitial;
-          bouton.disabled = !modifie;
-          definirStatut(modifie ? 'Modifié — non enregistré.' : '');
-        });
+        if (lectureSeule) {
+          definirStatut('Lecture seule — consultation uniquement.');
+        } else {
+          ta.addEventListener('input', function () {
+            var modifie = ta.value !== texteInitial;
+            majBouton(modifie);
+          });
+        }
         zoneTexte = ta;
         zone.appendChild(ta);
         return;
@@ -276,11 +297,15 @@
       if (media) {
         media.src = blobUrl;
         zone.appendChild(media);
-        definirStatut('Aperçu seul — ce type de fichier ne peut pas être modifié dans le navigateur.');
+        definirStatut(lectureSeule
+          ? 'Lecture seule — aperçu du fichier.'
+          : 'Aperçu seul — ce type de fichier ne peut pas être modifié dans le navigateur.');
       } else {
         URL.revokeObjectURL(blobUrl);
         var note = creer('p', 'gc-message-chargement',
-          'Ce type de fichier ne peut pas être modifié dans le navigateur. Utilisez « Télécharger ».');
+          lectureSeule
+            ? 'Aperçu indisponible pour ce type de fichier. Utilisez « Télécharger ».'
+            : 'Ce type de fichier ne peut pas être modifié dans le navigateur. Utilisez « Télécharger ».');
         zone.appendChild(note);
       }
     } catch (err) {
@@ -289,5 +314,5 @@
   }
 
   if (racine.dataset.mode === 'dossier' || racine.id === 'gc-envoi') initDossier();
-  else if (racine.dataset.mode === 'editeur') initEditeur();
+  else if (racine.dataset.mode === 'editeur' || racine.dataset.mode === 'lecteur') initEditeur();
 })();

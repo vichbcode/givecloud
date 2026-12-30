@@ -4,9 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MarianSpace Data</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/vendor/fonts/fonts.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
     <link rel="stylesheet" href="style.css">
 </head>
@@ -65,6 +63,26 @@
         </div>
         <div class="toolbar-separator"></div>
         <div class="toolbar-group">
+            <select id="fontFamily" class="select select-font" title="Font" aria-label="Font"></select>
+            <select id="fontSize" class="select" title="Font size" aria-label="Font size">
+                <option value="0">Default size</option>
+                <option value="8">8 pt</option>
+                <option value="9">9 pt</option>
+                <option value="10">10 pt</option>
+                <option value="11">11 pt</option>
+                <option value="12">12 pt</option>
+                <option value="14">14 pt</option>
+                <option value="16">16 pt</option>
+                <option value="18">18 pt</option>
+                <option value="20">20 pt</option>
+                <option value="24">24 pt</option>
+                <option value="28">28 pt</option>
+                <option value="36">36 pt</option>
+                <option value="48">48 pt</option>
+            </select>
+        </div>
+        <div class="toolbar-separator"></div>
+        <div class="toolbar-group">
             <button class="tool-btn" data-align="left" title="Align left"><i class="fa-solid fa-align-left"></i></button>
             <button class="tool-btn" data-align="center" title="Align center"><i class="fa-solid fa-align-center"></i></button>
             <button class="tool-btn" data-align="right" title="Align right"><i class="fa-solid fa-align-right"></i></button>
@@ -100,6 +118,7 @@
 
     <div id="toast" class="toast"></div>
 
+    <script src="/marianspace/fonts.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

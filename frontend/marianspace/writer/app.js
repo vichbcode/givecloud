@@ -52,6 +52,12 @@ formatBlock.addEventListener("change", () => {
     exec("formatBlock", formatBlock.value);
 });
 
+if (window.MarianSpaceFontes) {
+    window.MarianSpaceFontes.remplirSelect(fontName);
+    const inter = window.MarianSpaceFontes.liste.find((f) => f.nom === "Inter");
+    fontName.value = inter ? inter.valeur : (window.MarianSpaceFontes.liste[0] || {}).valeur || "";
+}
+
 fontName.addEventListener("change", () => {
     exec("fontName", fontName.value);
 });
@@ -299,9 +305,17 @@ const WRITER_BALISES_RETIREES = new Set([
     "SELECT", "OPTION", "META", "LINK", "BASE", "FRAME", "FRAMESET"
 ]);
 const WRITER_STYLES_AUTORISES = new Set([
-    "font-weight", "font-style", "text-decoration", "text-align",
+    "font-family", "font-size", "font-weight", "font-style", "text-decoration", "text-align",
     "margin-left", "padding-left", "color", "background-color"
 ]);
+
+function valeurStyleAutorisee(prop, val) {
+    if (!val || val.length > 160) return false;
+    if (/url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:|-moz-binding/i.test(val)) return false;
+    if (prop === "font-family") return /^[\w\u00C0-\u017F\s,'"-]+$/.test(val);
+    if (prop === "font-size") return /^[\w.%+-]+$/.test(val);
+    return /^[#(),.%\w\s+-]+$/.test(val);
+}
 
 function filtrerStyleWriter(style) {
     const morceaux = [];
@@ -311,9 +325,7 @@ function filtrerStyleWriter(style) {
         const prop = declaration.slice(0, i).trim().toLowerCase();
         const val = declaration.slice(i + 1).trim();
         if (!WRITER_STYLES_AUTORISES.has(prop)) return;
-        if (!val || val.length > 120) return;
-        if (/url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:|-moz-binding/i.test(val)) return;
-        if (!/^[#(),.%\w\s+-]+$/.test(val)) return;
+        if (!valeurStyleAutorisee(prop, val)) return;
         morceaux.push(prop + ": " + val);
     });
     return morceaux.join("; ");

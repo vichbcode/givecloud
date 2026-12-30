@@ -181,6 +181,31 @@ body {
     color: var(--accent);
 }
 
+.select {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.select:hover {
+    background: var(--header-hover);
+}
+
+.select:focus {
+    outline: none;
+    background: var(--header-hover);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.select-font {
+    max-width: 190px;
+}
+
 .sheet-container {
     flex: 1;
     overflow: auto;

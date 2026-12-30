@@ -17,6 +17,8 @@ const formulaInput = document.getElementById("formulaInput");
 const boldBtn = document.getElementById("boldBtn");
 const italicBtn = document.getElementById("italicBtn");
 const underlineBtn = document.getElementById("underlineBtn");
+const fontFamily = document.getElementById("fontFamily");
+const fontSize = document.getElementById("fontSize");
 const sumBtn = document.getElementById("sumBtn");
 const avgBtn = document.getElementById("avgBtn");
 const clearFmtBtn = document.getElementById("clearFmtBtn");
@@ -41,8 +43,23 @@ let data = sheets[0].data;
 let selected = { r: 0, c: 0 };
 let selectionRange = null;
 
+function normaliserPoliceCellule(valeur) {
+    if (!valeur) return "";
+    if (window.MarianSpaceFontes && typeof window.MarianSpaceFontes.normaliser === "function") {
+        return window.MarianSpaceFontes.normaliser(valeur);
+    }
+    const v = String(valeur).trim();
+    return /^[\w\u00C0-\u017F][\w\u00C0-\u017F .,'"-]{0,140}$/.test(v) ? v : "";
+}
+
+function normaliserTailleCellule(valeur) {
+    const n = parseFloat(valeur);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(Math.max(6, Math.min(96, n)) * 10) / 10;
+}
+
 function celluleVide() {
-    return { value: "", formula: "", bold: false, italic: false, underline: false, align: "left" };
+    return { value: "", formula: "", bold: false, italic: false, underline: false, align: "left", fontFamily: "", fontSize: 0 };
 }
 
 function creerGrille(r, c) {
@@ -58,7 +75,9 @@ function normaliserCellule(src) {
         bold: !!s.bold,
         italic: !!s.italic,
         underline: !!s.underline,
-        align
+        align,
+        fontFamily: normaliserPoliceCellule(s.fontFamily),
+        fontSize: normaliserTailleCellule(s.fontSize)
     };
 }
 
@@ -198,6 +217,7 @@ function render() {
             td.dataset.c = c;
             td.className = cellClass(r, c);
             td.textContent = displayValue(r, c);
+            appliquerStyleCellule(td, data[r][c]);
             tr.appendChild(td);
         }
         tbody.appendChild(tr);
@@ -214,6 +234,41 @@ function cellClass(r, c) {
     if (cell.underline) cls.push("underline");
     if (cell.align && cell.align !== "left") cls.push("align-" + cell.align);
     return cls.join(" ");
+}
+
+function appliquerStyleCellule(td, cell) {
+    if (!td || !cell) return;
+    if (cell.fontFamily) td.style.fontFamily = cell.fontFamily;
+    else td.style.removeProperty("font-family");
+    if (cell.fontSize) td.style.fontSize = cell.fontSize + "pt";
+    else td.style.removeProperty("font-size");
+}
+
+function synchroniserControlesFormat() {
+    const cell = (data[selected.r] && data[selected.r][selected.c]) || celluleVide();
+    if (fontFamily) {
+        const valeur = cell.fontFamily || "";
+        if (valeur && !Array.prototype.some.call(fontFamily.options, (o) => o.value === valeur)) {
+            const option = document.createElement("option");
+            option.value = valeur;
+            option.textContent = window.MarianSpaceFontes
+                ? window.MarianSpaceFontes.nomDepuisValeur(valeur)
+                : valeur;
+            try { option.style.fontFamily = valeur; } catch (e) { /* sans aperçu */ }
+            fontFamily.appendChild(option);
+        }
+        fontFamily.value = valeur;
+    }
+    if (fontSize) {
+        const taille = String(cell.fontSize || 0);
+        if (!Array.prototype.some.call(fontSize.options, (o) => o.value === taille)) {
+            const option = document.createElement("option");
+            option.value = taille;
+            option.textContent = (Number(cell.fontSize) || taille) + " pt";
+            fontSize.appendChild(option);
+        }
+        fontSize.value = taille;
+    }
 }
 
 function displayValue(r, c) {
@@ -321,6 +376,7 @@ function selectCell(r, c, updateInput = true) {
     if (updateInput) {
         formulaInput.value = data[r][c].formula || data[r][c].value || "";
     }
+    synchroniserControlesFormat();
     updateSelectionInfo();
 }
 
@@ -356,6 +412,7 @@ function refreshAll() {
             if (!td) continue;
             td.className = cellClass(r, c);
             td.textContent = displayValue(r, c);
+            appliquerStyleCellule(td, data[r][c]);
         }
     }
     const td = document.querySelector(`.sheet td[data-r="${selected.r}"][data-c="${selected.c}"]`);
@@ -377,6 +434,7 @@ formulaInput.addEventListener("keydown", (e) => {
         if (td) {
             td.textContent = displayValue(selected.r, selected.c);
             td.className = cellClass(selected.r, selected.c);
+            appliquerStyleCellule(td, data[selected.r][selected.c]);
             td.classList.add("selected");
         }
         refreshAll();
@@ -386,6 +444,21 @@ formulaInput.addEventListener("keydown", (e) => {
 boldBtn.addEventListener("click", () => { data[selected.r][selected.c].bold = !data[selected.r][selected.c].bold; refreshAll(); });
 italicBtn.addEventListener("click", () => { data[selected.r][selected.c].italic = !data[selected.r][selected.c].italic; refreshAll(); });
 underlineBtn.addEventListener("click", () => { data[selected.r][selected.c].underline = !data[selected.r][selected.c].underline; refreshAll(); });
+if (window.MarianSpaceFontes) {
+    window.MarianSpaceFontes.remplirSelect(fontFamily, { optionDefaut: "Default font" });
+}
+if (fontFamily) {
+    fontFamily.addEventListener("change", () => {
+        data[selected.r][selected.c].fontFamily = normaliserPoliceCellule(fontFamily.value);
+        refreshAll();
+    });
+}
+if (fontSize) {
+    fontSize.addEventListener("change", () => {
+        data[selected.r][selected.c].fontSize = normaliserTailleCellule(fontSize.value);
+        refreshAll();
+    });
+}
 document.querySelectorAll('.tool-btn[data-align]').forEach(btn => {
     btn.addEventListener("click", () => {
         data[selected.r][selected.c].align = btn.dataset.align;
@@ -396,7 +469,9 @@ document.querySelectorAll('.tool-btn[data-align]').forEach(btn => {
 clearFmtBtn.addEventListener("click", () => {
     const c = data[selected.r][selected.c];
     c.bold = false; c.italic = false; c.underline = false; c.align = "left";
+    c.fontFamily = ""; c.fontSize = 0;
     refreshAll();
+    synchroniserControlesFormat();
 });
 
 sumBtn.addEventListener("click", () => {

@@ -417,6 +417,7 @@ verifie('page dossier : CSP dédiée', (pageDossier.headers.get('content-securit
 verifie('page dossier liste le fichier interne', htmlDossier.includes('interne.txt'));
 verifie('page dossier liste le sous-dossier', htmlDossier.includes('Sous-dossier'));
 verifie('page dossier ne divulgue pas le fichier externe', !htmlDossier.includes('externe.txt'));
+verifie('page dossier lecture seule : fichiers ouverts dans la visionneuse', htmlDossier.includes(`/view/${fichierInterne.id}`) && htmlDossier.includes('>Ouvrir</a>') && !htmlDossier.includes(`/edit/${fichierInterne.id}`));
 
 const pageSousDossier = await fetch(BASE + `/api/s/${tokenDossier}?chemin=${encodeURIComponent('/Sous-dossier')}`);
 const htmlSousDossier = await pageSousDossier.text();
@@ -434,6 +435,15 @@ verifie('téléchargement public d\'un fichier du sous-dossier (200)', dlSous.st
 const refusExterne = await fetch(BASE + `/api/s/${tokenDossier}/file/${fichierExterne.id}`);
 verifie('fichier hors dossier refusé (404)', refusExterne.status === 404, String(refusExterne.status));
 
+const vueInterne = await fetch(BASE + `/api/s/${tokenDossier}/view/${fichierInterne.id}`);
+const htmlVueInterne = await vueInterne.text();
+verifie('page de lecture publique d\'un fichier du dossier (200)', vueInterne.status === 200 && (vueInterne.headers.get('content-type') || '').includes('text/html') && htmlVueInterne.includes('data-mode="lecteur"') && htmlVueInterne.includes(`data-id="${fichierInterne.id}"`) && htmlVueInterne.includes('/js/partage-public.js'), String(vueInterne.status));
+verifie('page de lecture : lecture seule sans bouton Enregistrer', !htmlVueInterne.includes('id="gc-enregistrer"') && htmlVueInterne.includes('lecture seule') && htmlVueInterne.includes(`/file/${fichierInterne.id}`));
+const contenuVueInterneRefuse = await fetch(BASE + `/api/s/${tokenDossier}/file/${fichierInterne.id}/content`);
+verifie('dossier non modifiable : lecture /content refusée (403)', contenuVueInterneRefuse.status === 403, String(contenuVueInterneRefuse.status));
+const vueExterne = await fetch(BASE + `/api/s/${tokenDossier}/view/${fichierExterne.id}`);
+verifie('page de lecture d\'un fichier hors dossier refusée (404)', vueExterne.status === 404, String(vueExterne.status));
+
 const creationPartageFichier = await fetch(BASE + '/api/shares', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', cookie },
@@ -441,8 +451,11 @@ const creationPartageFichier = await fetch(BASE + '/api/shares', {
 });
 const partageFichierJson = await creationPartageFichier.json();
 const dlFichierPartage = await fetch(partageFichierJson.partage.url);
-const octetsFichierPartage = Buffer.from(await dlFichierPartage.arrayBuffer());
-verifie('partage de fichier toujours en téléchargement direct', dlFichierPartage.status === 200 && octetsFichierPartage.equals(contenuExterne), String(dlFichierPartage.status));
+const htmlFichierPartage = await dlFichierPartage.text();
+verifie('partage de fichier non modifiable : page de lecture HTML', dlFichierPartage.status === 200 && (dlFichierPartage.headers.get('content-type') || '').includes('text/html') && htmlFichierPartage.includes('data-mode="lecteur"') && !htmlFichierPartage.includes('id="gc-enregistrer"') && htmlFichierPartage.includes(`/js/partage-public.js`), String(dlFichierPartage.status));
+const dlFichierPartageOctets = await fetch(BASE + `/api/s/${partageFichierJson.partage.token}/file/${fichierExterne.id}`);
+const octetsFichierPartage = Buffer.from(await dlFichierPartageOctets.arrayBuffer());
+verifie('partage de fichier : téléchargement direct toujours en attachment', dlFichierPartageOctets.status === 200 && octetsFichierPartage.equals(contenuExterne) && (dlFichierPartageOctets.headers.get('content-disposition') || '').startsWith('attachment'), String(dlFichierPartageOctets.status));
 
 const revocationDossier = await fetch(BASE + '/api/shares/' + partageDossierJson.partage.id, { method: 'DELETE', headers: { cookie } });
 verifie('révocation du partage de dossier (200)', revocationDossier.status === 200, String(revocationDossier.status));
@@ -470,9 +483,16 @@ verifie('partage fichier non modifiable (201)', creationPartageLecture.status ==
 const tokenLecture = partageLectureJson.partage?.token;
 
 const dlLecture = await fetch(partageLectureJson.partage.url);
-const octetsLecture = Buffer.from(await dlLecture.arrayBuffer());
-verifie('lien non modifiable : téléchargement direct inchangé', dlLecture.status === 200 && octetsLecture.equals(contenuModInitial)
-  && (dlLecture.headers.get('content-disposition') || '').startsWith('attachment'), String(dlLecture.status));
+const htmlLecture = await dlLecture.text();
+verifie('lien non modifiable : page de lecture HTML', dlLecture.status === 200 && (dlLecture.headers.get('content-type') || '').includes('text/html')
+  && htmlLecture.includes('data-mode="lecteur"') && !htmlLecture.includes('id="gc-enregistrer"') && htmlLecture.includes('lecture seule')
+  && htmlLecture.includes(`/api/s/${tokenLecture}/file/${fichierMod.id}`), String(dlLecture.status));
+verifie('lien non modifiable : CSP police locale et EmbedPDF', (dlLecture.headers.get('content-security-policy') || '').includes("font-src 'self'") && (dlLecture.headers.get('content-security-policy') || '').includes("'wasm-unsafe-eval'"), dlLecture.headers.get('content-security-policy') || '');
+const vueLecture = await fetch(BASE + `/api/s/${tokenLecture}/view/${fichierMod.id}`);
+const htmlVueLecture = await vueLecture.text();
+verifie('lien non modifiable : route /view en lecture seule (200)', vueLecture.status === 200 && htmlVueLecture.includes('data-mode="lecteur"') && htmlVueLecture.includes(`data-id="${fichierMod.id}"`), String(vueLecture.status));
+const octetsLecture = Buffer.from(await (await fetch(BASE + `/api/s/${tokenLecture}/file/${fichierMod.id}`)).arrayBuffer());
+verifie('lien non modifiable : octets lisibles via /file/:id en attachment', octetsLecture.equals(contenuModInitial));
 const contenuLectureRefuse = await fetch(BASE + `/api/s/${tokenLecture}/file/${fichierMod.id}/content`);
 verifie('lien non modifiable : lecture contenu refusée (403)', contenuLectureRefuse.status === 403, String(contenuLectureRefuse.status));
 const putLectureRefuse = await fetch(BASE + `/api/s/${tokenLecture}/file/${fichierMod.id}/content`, {
@@ -501,7 +521,7 @@ verifie('partage modifiable listé avec modifiable=true', itemPartageMod?.modifi
 const pageMod = await fetch(lienMod);
 const htmlMod = await pageMod.text();
 verifie('lien modifiable : page éditeur HTML (200)', pageMod.status === 200 && (pageMod.headers.get('content-type') || '').includes('text/html'), String(pageMod.status));
-verifie('lien modifiable : page charge partage-public.js', htmlMod.includes('/js/partage-public.js') && htmlMod.includes('data-mode="editeur"'));
+verifie('lien modifiable : page charge partage-public.js', htmlMod.includes('/js/partage-public.js') && htmlMod.includes('data-mode="editeur"') && htmlMod.includes('id="gc-enregistrer"'));
 verifie('lien modifiable : CSP autorise les scripts locaux', (pageMod.headers.get('content-security-policy') || '').includes("script-src 'self'"));
 const cspModifiable = pageMod.headers.get('content-security-policy') || '';
 verifie('lien modifiable : CSP compatible lecteur PDF EmbedPDF (WASM + frames blob)', cspModifiable.includes("'wasm-unsafe-eval'") && cspModifiable.includes("frame-src 'self' blob:") && cspModifiable.includes("worker-src 'self' blob:"), cspModifiable);
@@ -796,13 +816,22 @@ for (const ressource of [
   '/vendor/embedpdf/embedpdf.js', '/vendor/embedpdf/embedpdf.wasm',
   '/vendor/embedpdf/embedpdf-worker.js', '/vendor/embedpdf/encoder-worker.js',
   '/vendor/embedpdf/chunks/wasm-url-asset-wNdOun8T.js',
+  '/marianspace/fonts.js',
   '/marianspace/writer/index.html', '/marianspace/writer/app.js', '/marianspace/writer/style.css',
-  '/marianspace/data/index.html', '/marianspace/data/app.js', '/marianspace/data/style.css'
+  '/marianspace/data/index.html', '/marianspace/data/app.js', '/marianspace/data/style.css',
+  '/vendor/fonts/fonts.css', '/vendor/fonts/files/roboto-400.woff2'
 ]) {
   const r = await fetch(BASE_PUBLIC + ressource);
   verifie(`port public : ressource ${ressource} servie (200)`, r.status === 200, String(r.status));
   if (ressource.endsWith('.wasm')) {
     verifie('port public : WASM EmbedPDF servi en application/wasm', (r.headers.get('content-type') || '').includes('application/wasm'), r.headers.get('content-type') || '');
+  }
+  if (ressource.endsWith('.woff2')) {
+    verifie('port public : police woff2 servie en font/woff2', (r.headers.get('content-type') || '').includes('font/woff2'), r.headers.get('content-type') || '');
+  }
+  if (ressource === '/marianspace/writer/index.html' || ressource === '/marianspace/data/index.html') {
+    const cspMarian = r.headers.get('content-security-policy') || '';
+    verifie(`port public : CSP MarianSpace locale pour ${ressource}`, cspMarian.includes("font-src 'self'") && !cspMarian.includes('fonts.googleapis.com'), cspMarian);
   }
   if (ressource.includes('/vendor/embedpdf/')) {
     const cspRessource = r.headers.get('content-security-policy') || '';
@@ -1134,8 +1163,8 @@ verifie('MarianSpace : Excel converti en classeur multi-feuilles avec styles et 
 verifie('MarianSpace : styles xlsx lus (gras, italique, souligné, alignement)', blocMarian.includes('cellXfs') && blocMarian.includes('fontId') && blocMarian.includes("align: (h === 'center' || h === 'centercontinuous')") && blocMarian.includes('underline'));
 verifie('MarianSpace : app.js ouvre Word/Excel synchroniquement au clic', appJsTexte.includes('function ouvrirDansMarianSpace') && appJsTexte.includes('window.GC_Documents.ouvrirMarianSpace(f.nom, f.type') && appJsTexte.includes("(kind === 'word' || kind === 'excel')"));
 verifie('MarianSpace : bascule vers l’éditeur intégré si popup bloquée', appJsTexte.includes("session.erreur === 'popup'") && appJsTexte.includes('Fenêtre bloquée : autorisez les pop-ups'));
-verifie('MarianSpace : bouton public « Ouvrir dans MarianSpace » pour Word/Excel', partageJsTexte.includes('function ajouterBoutonMarianSpace') && partageJsTexte.includes('ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton, enregistrerOctets)') && partageJsTexte.includes("'Ouvrir dans ' + libelle"));
-verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-7') && pageAppHtml.includes('js/app.js?v=20261230-6'));
+verifie('MarianSpace : bouton public « Ouvrir dans MarianSpace » pour Word/Excel', partageJsTexte.includes('function ajouterBoutonMarianSpace') && partageJsTexte.includes('lectureSeule: Boolean(lectureSeule)') && partageJsTexte.includes("'Ouvrir dans ' + libelle"));
+verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-8') && pageAppHtml.includes('js/app.js?v=20261230-6') && pageAppHtml.includes('css/documents.css?v=20261230-5'));
 const repMarianWriter = await fetch(BASE + '/marianspace/writer/index.html');
 const htmlMarianWriter = await repMarianWriter.text();
 const cspMarianWriter = repMarianWriter.headers.get('content-security-policy') || '';
@@ -1160,6 +1189,35 @@ verifie('GiveCloud admin : enregistrement MarianSpace via PUT /document', appJsT
 verifie('MarianSpace : lecture seule respectée pour le rôle lecteur', blocMarian.includes('readOnly: Boolean(opts.lectureSeule)') && jsMarianWriter.includes('givecloudLie = !data.readOnly') && jsMarianData.includes('givecloudLie = !donnees.readOnly'));
 verifie('GiveCloud public : enregistrement MarianSpace via PUT /content', partageJsTexte.includes('function enregistrerOctets(octets)') && partageJsTexte.includes('enregistrerOctets(donnees)') && partageJsTexte.includes("method: 'PUT'") && partageJsTexte.includes('Content-Type'));
 
+console.log('\n7g-bis. Polices auto-hébergées Writer/Data');
+const pageFontsCss = await fetch(BASE + '/vendor/fonts/fonts.css');
+const cssFonts = await pageFontsCss.text();
+verifie('Polices : fonts.css auto-hébergé servi (200)', pageFontsCss.status === 200 && cssFonts.includes("@font-face") && cssFonts.includes("font-family: 'Inter'") && cssFonts.includes("font-family: 'Caveat'") && cssFonts.includes("font-family: 'Roboto'"), String(pageFontsCss.status));
+const policesReferences = Array.from(cssFonts.matchAll(/url\('\.\/files\/([^']+\.woff2)'\)/g)).map((m) => m[1]);
+verifie('Polices : @font-face locaux sans CDN', policesReferences.length > 150 && !/https?:\/\//.test(cssFonts) && new Set(policesReferences).size > 140, String(policesReferences.length));
+const policeWoff = await fetch(BASE + '/vendor/fonts/files/roboto-400.woff2');
+verifie('Polices : fichier woff2 local servi en font/woff2', policeWoff.status === 200 && (policeWoff.headers.get('content-type') || '').includes('font/woff2') && Number(policeWoff.headers.get('content-length') || 0) > 1000, String(policeWoff.status));
+const repFontsJs = await fetch(BASE + '/marianspace/fonts.js');
+const jsFonts = await repFontsJs.text();
+const vm = await import('node:vm');
+const sandboxFonts = { window: {} };
+vm.runInNewContext(jsFonts, sandboxFonts);
+const catalogueFonts = sandboxFonts.window.MARIANSPACE_FONTES || [];
+const helpersFonts = sandboxFonts.window.MarianSpaceFontes || {};
+verifie('Polices : catalogue partagé > 150 familles', repFontsJs.status === 200 && catalogueFonts.length > 150 && catalogueFonts.some((f) => f.nom === 'Inter') && catalogueFonts.some((f) => f.nom === 'Playfair Display') && catalogueFonts.some((f) => f.nom === 'Arial' && f.systeme === true), String(catalogueFonts.length));
+verifie('Polices : helpers partagés normaliser / nom / catégories', typeof helpersFonts.normaliser === 'function' && helpersFonts.normaliser("'Caveat', cursive") === "'Caveat', cursive" && helpersFonts.nomDepuisValeur("'Playfair Display', serif") === 'Playfair Display' && helpersFonts.normaliser('x;background:url(javascript:1)') === '' && Array.isArray(helpersFonts.categories) && helpersFonts.categories.length >= 5);
+verifie('Polices : Writer charge fonts.css et fonts.js locaux (sans Google Fonts)', htmlMarianWriter.includes('/vendor/fonts/fonts.css') && htmlMarianWriter.includes('/marianspace/fonts.js') && !htmlMarianWriter.includes('fonts.googleapis.com') && !htmlMarianWriter.includes('fonts.gstatic.com') && htmlMarianWriter.includes('id="fontName"'));
+verifie('Polices : Data charge fonts.css et fonts.js locaux (sans Google Fonts)', htmlMarianData.includes('/vendor/fonts/fonts.css') && htmlMarianData.includes('/marianspace/fonts.js') && !htmlMarianData.includes('fonts.googleapis.com') && !htmlMarianData.includes('fonts.gstatic.com') && htmlMarianData.includes('id="fontFamily"') && htmlMarianData.includes('id="fontSize"'));
+verifie('Polices : Writer remplit le sélecteur et autorise font-family/font-size', jsMarianWriter.includes('MarianSpaceFontes.remplirSelect(fontName)') && jsMarianWriter.includes('"font-family", "font-size"') && jsMarianWriter.includes('function valeurStyleAutorisee') && jsMarianWriter.includes('prop === "font-family"') && jsMarianWriter.includes('prop === "font-size"'));
+verifie('Polices : Writer filtre les valeurs CSS dangereuses', jsMarianWriter.includes("if (!WRITER_STYLES_AUTORISES.has(prop)) return;") && jsMarianWriter.includes('if (!valeurStyleAutorisee(prop, val)) return;') && jsMarianWriter.includes("if (/url\\s*\\(|expression\\s*\\(|javascript:|@import|behavior\\s*:|-moz-binding/i.test(val)) return false;"));
+verifie('Polices : Data persiste et applique fontFamily/fontSize', jsMarianData.includes('normaliserPoliceCellule') && jsMarianData.includes('normaliserTailleCellule') && jsMarianData.includes('fontFamily: normaliserPoliceCellule(s.fontFamily)') && jsMarianData.includes('fontSize: normaliserTailleCellule(s.fontSize)') && jsMarianData.includes('function appliquerStyleCellule') && jsMarianData.includes('td.style.fontFamily = cell.fontFamily') && jsMarianData.includes('td.style.fontSize = cell.fontSize + "pt"') && jsMarianData.includes('function synchroniserControlesFormat'));
+verifie('Polices : Data sélecteurs remplis et effacement du formatage', jsMarianData.includes('MarianSpaceFontes.remplirSelect(fontFamily') && jsMarianData.includes('fontFamily.addEventListener("change"') && jsMarianData.includes('fontSize.addEventListener("change"') && jsMarianData.includes('c.fontFamily = ""; c.fontSize = 0;'));
+verifie('Polices : Word → HTML lit rFonts et w:sz', blocMarian.includes('function styleRunWord') && blocMarian.includes("premierNom(rPr, 'rFonts')") && blocMarian.includes("premierNom(rPr, 'sz')") && blocMarian.includes("font-family: '"));
+verifie('Polices : Word HTML → DOCX écrit rFonts et w:sz', blocMarian.includes('if (style.font) parts.push(\'<w:rFonts w:ascii=') && blocMarian.includes('w:sz w:val="\' + style.size') && blocMarian.includes('w:szCs'));
+verifie('Polices : Excel lit et écrit name/sz', blocMarian.includes("premierNom(font, 'name')") && blocMarian.includes("premierNom(font, 'sz')") && blocMarian.includes('fontFamily: nameEl ? String(nameEl.getAttribute(\'val\') || \'\') : \'\'') && blocMarian.includes('function nomPoliceXlsxDoc') && blocMarian.includes('<name val="\' + escXmlDoc(police.name)') && blocMarian.includes('<sz val="\' + police.size'));
+verifie('Polices : CSP publique et pages admin autorisent les polices locales', cspModifiable.includes("font-src 'self'") && pageAppHtml.includes("font-src 'self'") && pageAppHtml.includes('vendor/fonts/fonts.css'));
+verifie('Polices : lecteur public en mode lecture sans enregistrement', partageJsTexte.includes("var lectureSeule = racine.dataset.mode === 'lecteur'") && partageJsTexte.includes("var urlLecture = lectureSeule ? urlFichier : urlContenu") && partageJsTexte.includes('ta.readOnly = lectureSeule') && partageJsTexte.includes('lectureSeule || powerpointLectureSeule') && partageJsTexte.includes('racine.dataset.mode === \'lecteur\''));
+
 console.log('\n7h. Lecteur PDF EmbedPDF v3 auto-hébergé');
 const blocPdf = docsJsTexte.slice(
   docsJsTexte.indexOf('PDF : lecteur et éditeur EmbedPDF'),
@@ -1169,7 +1227,7 @@ verifie('EmbedPDF : module auto-hébergé chargé sans CDN', blocPdf.includes('c
 verifie('EmbedPDF : moteur, worker, WASM et encodeur pointés vers /vendor/embedpdf/', blocPdf.includes("assetsUrl: '/vendor/embedpdf/'") && blocPdf.includes("worker: '/vendor/embedpdf/embedpdf-worker.js'") && blocPdf.includes("encoderWorker: '/vendor/embedpdf/encoder-worker.js'"));
 verifie('EmbedPDF : aperçu et édition (annotations, formulaires, pages, signature)', blocPdf.includes('EmbedPDF.init(config)') && blocPdf.includes("src: { kind: 'bytes', bytes: octets }") && blocPdf.includes("'documents.open': false") && blocPdf.includes("'documents.tabs': false") && blocPdf.includes('gc-pdf-embed'));
 verifie('EmbedPDF : lecture seule et détection des modifications', blocPdf.includes('readOnly: Boolean(lectureSeule)') && blocPdf.includes('onUnsavedChangesChanged') && blocPdf.includes('estModifie: function () { return modifie; }') && blocPdf.includes('obtenirOctets: function ()') && blocPdf.includes('marquerEnregistre: function ()') && blocPdf.includes('detruire: function ()'));
-verifie('EmbedPDF : sauvegarde branchée sur GiveCloud (admin + partage public)', blocPdf.includes('saveFile: function (fichier, info)') && blocPdf.includes("info.kind === 'document'") && blocPdf.includes('onEnregistrer(new Uint8Array(tampon))') && appJsTexte.includes('onEnregistrer: async function (octets)') && partageJsTexte.includes('onEnregistrer: enregistrerOctets') && partageJsTexte.includes('await editeur.marquerEnregistre()'));
+verifie('EmbedPDF : sauvegarde branchée sur GiveCloud (admin + partage public)', blocPdf.includes('saveFile: function (fichier, info)') && blocPdf.includes("info.kind === 'document'") && blocPdf.includes('onEnregistrer(new Uint8Array(tampon))') && appJsTexte.includes('onEnregistrer: async function (octets)') && partageJsTexte.includes('optionsEditeur.onEnregistrer = enregistrerOctets') && partageJsTexte.includes('await editeur.marquerEnregistre()'));
 verifie('EmbedPDF : styles du lecteur dans la page', docsCssTexte.includes('.gc-pdf-embed') && docsCssTexte.includes('.gc-pdf-embed embedpdf-viewer'));
 const embedVersion = await fetch(BASE + '/vendor/embedpdf/embedpdf.js');
 const embedTexte = await embedVersion.text();
@@ -1182,7 +1240,7 @@ const partageWord = await fetch(BASE + '/api/shares', {
 const partageWordJson = await partageWord.json();
 const pageWordEditable = await fetch(BASE + `/api/s/${partageWordJson.partage?.token}/edit/${docTeleverse.id}`);
 const htmlWordEditable = await pageWordEditable.text();
-verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-7') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-4') && htmlWordEditable.includes('data-mode="editeur"'), String(pageWordEditable.status));
+verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-8') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-5') && htmlWordEditable.includes('data-mode="editeur"') && htmlWordEditable.includes('/vendor/fonts/fonts.css'), String(pageWordEditable.status));
 if (partageWordJson.partage?.id) {
   await fetch(BASE + '/api/shares/' + partageWordJson.partage.id, { method: 'DELETE', headers: { cookie } });
 }

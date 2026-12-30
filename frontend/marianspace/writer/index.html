@@ -4,9 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MarianSpace Writer</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Roboto:wght@400;500;700&family=Source+Code+Pro:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/vendor/fonts/fonts.css">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 </head>
@@ -63,14 +61,8 @@
                 <option value="h4">Heading 4</option>
                 <option value="blockquote">Quote</option>
             </select>
-            <select id="fontName" class="select" title="Font">
-                <option value="Inter">Inter</option>
-                <option value="Arial, sans-serif">Arial</option>
-                <option value="Helvetica, sans-serif">Helvetica</option>
-                <option value="Roboto">Roboto</option>
-                <option value="Georgia, serif">Georgia</option>
-                <option value="Times New Roman, serif">Times New Roman</option>
-                <option value="Source Code Pro, monospace">Code</option>
+            <select id="fontName" class="select select-font" title="Font" aria-label="Font">
+                <option value="'Inter', sans-serif">Inter</option>
             </select>
             <select id="fontSize" class="select" title="Size">
                 <option value="1">8pt</option>
@@ -167,6 +159,7 @@
 
     <div id="toast" class="toast"></div>
 
+    <script src="/marianspace/fonts.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

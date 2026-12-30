@@ -318,11 +318,11 @@
       }
       if (nbPages > 1) {
         var prec = creer('button', 'gc-xlsx-page', '← Précédentes');
-        prec.type = 'button'; prec.disabled = page === 0 || lectureSeule;
+        prec.type = 'button'; prec.disabled = page === 0;
         prec.addEventListener('click', function () { page--; rendreFeuille(); });
         var info = creer('span', 'gc-xlsx-page-info', 'Lignes ' + (range.s.r + page * PAGE_LIGNES + 1) + ' à ' + Math.min(range.e.r + 1, range.s.r + (page + 1) * PAGE_LIGNES) + ' sur ' + totalLignes);
         var suiv = creer('button', 'gc-xlsx-page', 'Suivantes →');
-        suiv.type = 'button'; suiv.disabled = page >= nbPages - 1 || lectureSeule;
+        suiv.type = 'button'; suiv.disabled = page >= nbPages - 1;
         suiv.addEventListener('click', function () { page++; rendreFeuille(); });
         pagination.appendChild(prec); pagination.appendChild(info); pagination.appendChild(suiv);
       }
@@ -1523,6 +1523,22 @@
     if (/(?:^|\s)(?:title|titre)(?:\s|$)/i.test(nom) || /^(?:title|titre|documenttitle)$/i.test(String(styleId))) return 'h1';
     return null;
   }
+  function styleRunWord(rPr) {
+    if (!rPr) return '';
+    var morceaux = [];
+    var rFonts = premierNom(rPr, 'rFonts');
+    if (rFonts) {
+      var famille = attrWord(rFonts, 'ascii') || attrWord(rFonts, 'hAnsi') || attrWord(rFonts, 'cs');
+      famille = String(famille || '').replace(/["'<>]/g, '').trim();
+      if (famille) morceaux.push("font-family: '" + famille + "'");
+    }
+    var sz = premierNom(rPr, 'sz');
+    if (sz) {
+      var demi = parseInt(attrWord(sz, 'val'), 10);
+      if (isFinite(demi) && demi >= 4 && demi <= 400) morceaux.push('font-size: ' + (demi / 2) + 'pt');
+    }
+    return morceaux.length ? ' style="' + echapperHtmlDoc(morceaux.join('; ')) + '"' : '';
+  }
   function rendreRunsWord(noeud, rels) {
     var html = '';
     enfantsNom(noeud).forEach(function (n) {
@@ -1548,6 +1564,8 @@
         if (souligne) morceaux = '<u>' + morceaux + '</u>';
         if (italique) morceaux = '<em>' + morceaux + '</em>';
         if (gras) morceaux = '<strong>' + morceaux + '</strong>';
+        var styleRun = styleRunWord(rPr);
+        if (styleRun) morceaux = '<span' + styleRun + '>' + morceaux + '</span>';
         html += morceaux;
         return;
       }
@@ -1681,11 +1699,14 @@
     var font = s.font || {};
     var align = s.alignment || {};
     var h = String(align.horizontal || '').toLowerCase();
+    var taille = parseFloat(font.sz);
     return {
       bold: Boolean(font.bold),
       italic: Boolean(font.italic),
       underline: Boolean(font.underline),
-      align: (h === 'center' || h === 'centercontinuous') ? 'center' : (h === 'right' ? 'right' : 'left')
+      align: (h === 'center' || h === 'centercontinuous') ? 'center' : (h === 'right' ? 'right' : 'left'),
+      fontFamily: typeof font.name === 'string' ? font.name : '',
+      fontSize: isFinite(taille) && taille > 0 ? taille : 0
     };
   }
   function lireStylesXlsx(zip) {
@@ -1707,10 +1728,15 @@
             var b = premierNom(font, 'b');
             var i = premierNom(font, 'i');
             var u = premierNom(font, 'u');
+            var nameEl = premierNom(font, 'name');
+            var szEl = premierNom(font, 'sz');
+            var taille = szEl ? parseFloat(szEl.getAttribute('val')) : 0;
             return {
               bold: Boolean(b) && !/^(0|false)$/i.test(b.getAttribute('val') || ''),
               italic: Boolean(i) && !/^(0|false)$/i.test(i.getAttribute('val') || ''),
-              underline: Boolean(u) && String(u.getAttribute('val') || 'single').toLowerCase() !== 'none'
+              underline: Boolean(u) && String(u.getAttribute('val') || 'single').toLowerCase() !== 'none',
+              fontFamily: nameEl ? String(nameEl.getAttribute('val') || '') : '',
+              fontSize: isFinite(taille) && taille > 0 ? taille : 0
             };
           });
           var xfsEl = premierNom(sdoc.documentElement, 'cellXfs');
@@ -1722,7 +1748,9 @@
               bold: Boolean(font.bold),
               italic: Boolean(font.italic),
               underline: Boolean(font.underline),
-              align: (h === 'center' || h === 'centercontinuous') ? 'center' : (h === 'right' ? 'right' : 'left')
+              align: (h === 'center' || h === 'centercontinuous') ? 'center' : (h === 'right' ? 'right' : 'left'),
+              fontFamily: font.fontFamily || '',
+              fontSize: font.fontSize || 0
             });
           });
         } catch (e) { /* styles facultatifs */ }
@@ -1791,7 +1819,7 @@
             for (var r = 0; r < nbLignes; r++) {
               var ligne = [];
               for (var c = 0; c < nbColonnes; c++) {
-                var cellule = { value: '', formula: '', bold: false, italic: false, underline: false, align: 'left' };
+                var cellule = { value: '', formula: '', bold: false, italic: false, underline: false, align: 'left', fontFamily: '', fontSize: 0 };
                 if (r <= range.e.r && c <= range.e.c) {
                   var addr = XLSX.utils.encode_cell({ r: r, c: c });
                   var cell = ws[addr];
@@ -1813,6 +1841,8 @@
                       cellule.italic = st.italic;
                       cellule.underline = st.underline;
                       cellule.align = st.align;
+                      cellule.fontFamily = st.fontFamily || '';
+                      cellule.fontSize = st.fontSize || 0;
                     }
                   }
                 }
@@ -1881,12 +1911,20 @@
     };
   }
   function tailleHalfPointsDoc(valeur) {
-    var m = String(valeur || '').trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(pt|px|em|rem)?$/);
+    var v = String(valeur || '').trim().toLowerCase();
+    var motsCles = {
+      'xx-small': 6.75, 'x-small': 7.5, 'small': 9.75, 'medium': 12,
+      'large': 13.5, 'x-large': 18, 'xx-large': 24, 'xxx-large': 36
+    };
+    if (motsCles[v] !== undefined) {
+      return Math.max(8, Math.min(288, Math.round(motsCles[v] * 2)));
+    }
+    var m = v.match(/^(\d+(?:\.\d+)?)\s*(pt|px|em|rem|%)?$/);
     if (!m) return 0;
     var n = parseFloat(m[1]);
     if (!isFinite(n) || n <= 0) return 0;
     var u = m[2] || 'px';
-    var pt = u === 'px' ? n * 0.75 : (u === 'em' || u === 'rem' ? n * 12 : n);
+    var pt = u === 'px' ? n * 0.75 : (u === 'em' || u === 'rem' ? n * 12 : (u === '%' ? n * 0.12 : n));
     return Math.max(8, Math.min(288, Math.round(pt * 2)));
   }
   function appliquerStyleCssDoc(css, etat) {
@@ -2495,23 +2533,41 @@
   function estNombreXlsxDoc(texte) {
     return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(texte) && isFinite(Number(texte));
   }
+  function nomPoliceXlsxDoc(valeur) {
+    var brut = String(valeur || '').split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+    return /^[\w\u00C0-\u017F][\w\u00C0-\u017F .-]{0,60}$/.test(brut) ? brut : '';
+  }
   function xmlStylesXlsxDoc(defs) {
-    var polices = [{ bold: false, italic: false, underline: false }];
-    var indexPolice = { '000': 0 };
+    var polices = [{ bold: false, italic: false, underline: false, name: 'Calibri', size: 11 }];
+    function clePolice(police) {
+      return (police.bold ? '1' : '0') + (police.italic ? '1' : '0') + (police.underline ? '1' : '0') +
+        '|' + (police.name || '') + '|' + (police.size || 11);
+    }
+    var indexPolice = {};
+    indexPolice[clePolice(polices[0])] = 0;
     var xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
     defs.forEach(function (def) {
-      var clePolice = (def.bold ? '1' : '0') + (def.italic ? '1' : '0') + (def.underline ? '1' : '0');
-      if (indexPolice[clePolice] === undefined) {
-        polices.push({ bold: def.bold, italic: def.italic, underline: def.underline });
-        indexPolice[clePolice] = polices.length - 1;
+      var taille = parseFloat(def.fontSize);
+      var police = {
+        bold: !!def.bold,
+        italic: !!def.italic,
+        underline: !!def.underline,
+        name: nomPoliceXlsxDoc(def.fontFamily) || 'Calibri',
+        size: isFinite(taille) && taille > 0 ? Math.round(Math.max(6, Math.min(96, taille)) * 10) / 10 : 11
+      };
+      var cle = clePolice(police);
+      if (indexPolice[cle] === undefined) {
+        polices.push(police);
+        indexPolice[cle] = polices.length - 1;
       }
       var alignXml = (def.align === 'center' || def.align === 'right') ? '<alignment horizontal="' + def.align + '"/>' : '';
-      xfs.push('<xf numFmtId="0" fontId="' + indexPolice[clePolice] + '" fillId="0" borderId="0" xfId="0" applyFont="1"' +
+      xfs.push('<xf numFmtId="0" fontId="' + indexPolice[cle] + '" fillId="0" borderId="0" xfId="0" applyFont="1"' +
         (alignXml ? ' applyAlignment="1"' : '') + '>' + alignXml + '</xf>');
     });
     var policesXml = polices.map(function (police) {
+      var scheme = police.name === 'Calibri' ? '<scheme val="minor"/>' : '';
       return '<font>' + (police.bold ? '<b/>' : '') + (police.italic ? '<i/>' : '') + (police.underline ? '<u/>' : '') +
-        '<sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>';
+        '<sz val="' + police.size + '"/><color theme="1"/><name val="' + escXmlDoc(police.name) + '"/><family val="2"/>' + scheme + '</font>';
     }).join('');
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -2799,10 +2855,13 @@
             if (c > maxC) maxC = c;
             var align = (cellule.align === 'center' || cellule.align === 'right') ? cellule.align : 'left';
             var gras = !!cellule.bold, italique = !!cellule.italic, souligne = !!cellule.underline;
-            if (gras || italique || souligne || align !== 'left') {
-              var cleStyle = (gras ? '1' : '0') + (italique ? '1' : '0') + (souligne ? '1' : '0') + '|' + align;
+            var policeCell = typeof cellule.fontFamily === 'string' ? cellule.fontFamily : '';
+            var tailleCell = parseFloat(cellule.fontSize);
+            if (!isFinite(tailleCell) || tailleCell <= 0) tailleCell = 0;
+            if (gras || italique || souligne || align !== 'left' || policeCell || tailleCell) {
+              var cleStyle = (gras ? '1' : '0') + (italique ? '1' : '0') + (souligne ? '1' : '0') + '|' + align + '|' + policeCell + '|' + tailleCell;
               if (stylesParCle[cleStyle] === undefined) {
-                stylesDefs.push({ bold: gras, italic: italique, underline: souligne, align: align });
+                stylesDefs.push({ bold: gras, italic: italique, underline: souligne, align: align, fontFamily: policeCell, fontSize: tailleCell });
                 stylesParCle[cleStyle] = stylesDefs.length;
               }
               stylesCellules[addr] = stylesParCle[cleStyle];
