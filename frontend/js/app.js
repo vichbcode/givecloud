@@ -1077,7 +1077,9 @@
       const octets = new Uint8Array(await r.arrayBuffer());
       if (etat.fichierCourant !== f) return;
       vider(zone);
-      const lectureSeule = !estAdmin();
+      // PowerPoint est une visionneuse de diapositives : jamais modifiable.
+      const estPowerPoint = kind === 'powerpoint';
+      const lectureSeule = !estAdmin() || estPowerPoint;
       const editeurDoc = window.GC_Documents.creerEditeur({
         conteneur: zone,
         nom: f.nom,
@@ -1086,7 +1088,7 @@
         type: kind,
         lectureSeule: lectureSeule,
         onModification: function (estModifie) {
-          if (!estAdmin() || etat.docEditeur !== editeurDoc) return;
+          if (estPowerPoint || !estAdmin() || etat.docEditeur !== editeurDoc) return;
           const b = $('apercu-enregistrer');
           b.hidden = false;
           b.disabled = !estModifie;
@@ -1096,6 +1098,10 @@
       if (kind === 'google') {
         btn.hidden = true;
         pied.textContent = 'Raccourci Google Drive — exportez le document en .docx, .pptx ou .xlsx pour l’éditer ici.';
+      } else if (estPowerPoint) {
+        btn.hidden = true;
+        btn.disabled = true;
+        pied.textContent = 'Lecture seule — aperçu des diapositives · ' + formaterTaille(octets.length);
       } else if (lectureSeule) {
         btn.hidden = true;
         pied.textContent = 'Lecture seule — ' + formaterTaille(octets.length);

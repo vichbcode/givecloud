@@ -240,6 +240,141 @@
   background: #525659;
 }
 
+/* PowerPoint — visionneuse de diapositives (lecture seule) */
+.gc-doc-ppt {
+  gap: 14px;
+}
+.gc-ppt-barre {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gc-ppt-info {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bleu, #0000f2) 12%, transparent);
+  color: var(--bleu, #0000f2);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.gc-ppt-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.gc-ppt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gc-ppt-legende {
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted, #5b5b76);
+}
+.gc-ppt-cadre {
+  container-type: inline-size;
+  width: 100%;
+}
+.gc-ppt-diapo {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border, #e2e2ee);
+  border-radius: 10px;
+  background: #ffffff;
+  color: #111111;
+  font-family: "Segoe UI", Calibri, Arial, sans-serif;
+  font-size: 16px;
+  font-size: 1.6667cqw;
+  line-height: 1.18;
+  text-align: left;
+  box-sizing: border-box;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.16);
+}
+.gc-ppt-forme {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.gc-ppt-texte {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gc-ppt-paragraphe {
+  margin: 0;
+  min-height: 1em;
+  line-height: 1.16;
+}
+.gc-ppt-run {
+  white-space: pre-wrap;
+}
+.gc-ppt-puce {
+  white-space: pre;
+}
+.gc-ppt-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.gc-ppt-forme-table {
+  overflow: hidden;
+}
+.gc-ppt-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.gc-ppt-table td {
+  padding: 0.3em 0.45em;
+  border: 1px solid rgba(0, 0, 0, 0.28);
+  vertical-align: top;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.gc-ppt-texte-table {
+  justify-content: flex-start;
+  padding: 0;
+  height: auto;
+}
+.gc-ppt-objet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed #b9b9cc;
+  border-radius: 0.35em;
+  background: rgba(240, 240, 250, 0.55);
+  color: #6b6b86;
+}
+.gc-ppt-objet-texte {
+  font-size: 0.85em;
+  font-style: italic;
+}
+.gc-ppt-diapo-vide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8a8aa0;
+  font-size: 0.9em;
+  font-style: italic;
+}
+
 @media (max-width: 560px) {
   .gc-pdf-apercu {
     min-height: 320px;

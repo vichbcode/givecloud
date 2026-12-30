@@ -157,13 +157,21 @@
       var octets = new Uint8Array(await rep.arrayBuffer());
       var typeDoc = window.GC_Documents ? window.GC_Documents.typeDocument(nom, mime) : null;
       if (typeDoc && window.GC_Documents) {
+        var powerpointLectureSeule = typeDoc === 'powerpoint';
+        if (powerpointLectureSeule) {
+          bouton.hidden = true;
+          var sousTitre = document.querySelector('.gc-sous-titre');
+          if (sousTitre) sousTitre.textContent = 'Fichier partagé — lecture seule (aperçu des diapositives)';
+          definirStatut('Lecture seule — aperçu des diapositives.');
+        }
         editeur = window.GC_Documents.creerEditeur({
           conteneur: zone,
           nom: nom,
           mime: mime,
           octets: octets,
-          lectureSeule: false,
+          lectureSeule: powerpointLectureSeule,
           onModification: function (est) {
+            if (powerpointLectureSeule) return;
             if (!enCours) majBouton(est);
           }
         });

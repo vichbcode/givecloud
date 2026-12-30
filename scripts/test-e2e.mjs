@@ -732,6 +732,35 @@ const putDocumentDossier = await fetch(BASE + `/api/files/${idDossier}/document`
 });
 verifie('enregistrement binaire sur un dossier refusé (400)', putDocumentDossier.status === 400, String(putDocumentDossier.status));
 
+console.log('\n6f-bis. PowerPoint : lecture seule (aperçu des diapositives)');
+const mimePptx = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+const pptxInitial = Buffer.from('faux-pptx-lecture-seule');
+const pptxTeleverse = await televerser('presentation-test.pptx', '/', pptxInitial, mimePptx);
+const cheminPptxDisque = path.join(process.env.STOCKAGE_RACINE, 'fichiers', 'presentation-test.pptx');
+const putPptxDocument = await fetch(BASE + `/api/files/${pptxTeleverse.id}/document`, {
+  method: 'PUT',
+  headers: { cookie, 'Content-Type': 'application/octet-stream' },
+  body: Buffer.from('modification-interdite')
+});
+verifie('PowerPoint : enregistrement binaire refusé (403)', putPptxDocument.status === 403, String(putPptxDocument.status));
+const putPptxTexte = await fetch(BASE + `/api/files/${pptxTeleverse.id}/content`, {
+  method: 'PUT',
+  headers: { cookie, 'Content-Type': 'text/plain' },
+  body: 'modification-interdite'
+});
+verifie('PowerPoint : enregistrement texte refusé (403)', putPptxTexte.status === 403, String(putPptxTexte.status));
+const disquePptx = await fsp.readFile(cheminPptxDisque).catch(() => null);
+verifie('PowerPoint : fichier sur disque resté intact', Boolean(disquePptx && disquePptx.equals(pptxInitial)));
+const partagePptx = await fetch(BASE + '/api/shares', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', cookie },
+  body: JSON.stringify({ fileId: pptxTeleverse.id, heures: 24, modifiable: true })
+});
+const partagePptxJson = await partagePptx.json();
+verifie('PowerPoint : partage forcé en lecture seule (modifiable=false)', partagePptx.status === 201 && partagePptxJson.partage?.modifiable === false, JSON.stringify(partagePptxJson));
+const pageEditionPptx = await fetch(BASE + `/api/s/${partagePptxJson.partage?.token}/edit/${pptxTeleverse.id}`);
+verifie('PowerPoint : page d’édition publique refusée (403)', pageEditionPptx.status === 403, String(pageEditionPptx.status));
+
 console.log('\n6g. Port public filtré (liens de partage uniquement)');
 const fichierPortPublic = await televerser('port-public.txt', '/', Buffer.from('contenu port public\n'));
 const partagePortPublic = await (await fetch(BASE + '/api/shares', {
@@ -1054,6 +1083,20 @@ verifie('CSS : onglet déconnexion et vue stockage mobile stylés', styleTexte.i
 verifie('barre de progression : libellé visible ajouté', pageAppHtml.includes('id="barre-operation-texte"') && pageAppHtml.includes('class="barre-operation-texte"'));
 verifie('barre de progression : plus haute et plus contrastée', /\.barre-operation\s*\{[^}]*height:\s*14px/.test(styleTexte) && styleTexte.includes('.barre-operation-texte') && styleTexte.includes('barre-operation-rayures'));
 verifie('barre de progression : libellé mis à jour et téléchargement signalé', appJsTexte.includes("barre-operation-texte") && appJsTexte.includes("Téléchargement de ' + f.nom"));
+
+console.log('\n7f. Visionneuse PowerPoint en lecture seule');
+const docsJsTexte = await (await fetch(BASE + '/js/documents.js')).text();
+const docsCssTexte = await (await fetch(BASE + '/css/documents.css')).text();
+const partageJsTexte = await (await fetch(BASE + '/js/partage-public.js')).text();
+const debutPpt = docsJsTexte.indexOf('PowerPoint : visionneuse de diapositives en lecture seule');
+const finPpt = docsJsTexte.indexOf('function creerEditeur');
+const blocPpt = debutPpt >= 0 && finPpt > debutPpt ? docsJsTexte.slice(debutPpt, finPpt) : '';
+verifie('PowerPoint : visionneuse de diapositives (formes et textes rendus)', blocPpt.includes('rendreDiapositivePpt') && blocPpt.includes('gc-ppt-diapo') && blocPpt.includes('gc-ppt-forme') && blocPpt.includes('rendreTablePpt'));
+verifie('PowerPoint : aucun champ éditable dans la visionneuse', blocPpt.length > 0 && !/textarea|contentEditable/i.test(blocPpt));
+verifie('PowerPoint : jamais modifié et octets d’origine retournés', blocPpt.includes('estModifie: function () { return false; }') && blocPpt.includes('obtenirOctets: function () { return Promise.resolve(enregistreOctets); }') && blocPpt.includes('marquerEnregistre: function () {}'));
+verifie('PowerPoint : styles de diapositives présents', docsCssTexte.includes('.gc-ppt-cadre') && docsCssTexte.includes('.gc-ppt-diapo') && docsCssTexte.includes('.gc-ppt-forme') && docsCssTexte.includes('.gc-ppt-table'));
+verifie('PowerPoint : admin sans bouton Enregistrer, pied de page lecture seule', appJsTexte.includes("const estPowerPoint = kind === 'powerpoint'") && appJsTexte.includes("else if (estPowerPoint)") && appJsTexte.includes("btn.hidden = true") && appJsTexte.includes("Lecture seule — aperçu des diapositives"));
+verifie('PowerPoint : partage public en lecture seule', partageJsTexte.includes("typeDoc === 'powerpoint'") && partageJsTexte.includes('bouton.hidden = true') && partageJsTexte.includes('aperçu des diapositives'));
 
 console.log('\n8. Déconnexion');
 const deconnexion = await fetch(BASE + '/api/auth/logout', { method: 'POST', headers: { cookie } });
