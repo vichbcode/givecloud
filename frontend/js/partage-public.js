@@ -190,7 +190,7 @@
         });
         var data = await rep.json().catch(function () { return {}; });
         if (!rep.ok) throw new Error(data.error || 'Enregistrement impossible.');
-        if (editeur) editeur.marquerEnregistre();
+        if (editeur) await editeur.marquerEnregistre();
         if (zoneTexte) texteInitial = zoneTexte.value;
         definirStatut('Enregistré.');
         bouton.disabled = true;
@@ -230,6 +230,7 @@
           mime: mime,
           octets: octets,
           lectureSeule: powerpointLectureSeule,
+          onEnregistrer: enregistrerOctets,
           onModification: function (est) {
             if (powerpointLectureSeule) return;
             if (!enCours) majBouton(est);

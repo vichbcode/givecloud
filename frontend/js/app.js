@@ -1136,6 +1136,15 @@
         octets: octets,
         type: kind,
         lectureSeule: lectureSeule,
+        onEnregistrer: async function (octets) {
+          if (!estAdmin()) throw new Error('Modification réservée à l’administrateur.');
+          const data = await enregistrerDepuisMarianSpace(f, octets);
+          if (etat.fichierCourant === f) {
+            const pied = $('pied-apercu');
+            if (pied) pied.textContent = formaterTaille(data && data.fichier ? data.fichier.taille : octets.length) + ' · enregistré';
+          }
+          return data;
+        },
         onModification: function (estModifie) {
           if (estPowerPoint || !estAdmin() || etat.docEditeur !== editeurDoc) return;
           const b = $('apercu-enregistrer');
@@ -1224,20 +1233,11 @@
       btn.disabled = true;
       try {
         const octets = await doc.obtenirOctets();
-        const r = await fetch(API + '/api/files/' + etat.fichierCourant.id + '/document', {
-          method: 'PUT',
-          credentials: credentials(),
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: octets
-        });
-        const data = await r.json().catch(function () { return {}; });
-        if (!r.ok) throw new Error(data.error || 'Enregistrement impossible.');
-        doc.marquerEnregistre();
+        const data = await enregistrerDepuisMarianSpace(etat.fichierCourant, octets);
+        await doc.marquerEnregistre();
         if (data.fichier) etat.fichierCourant.taille = data.fichier.taille;
         const pied = $('pied-apercu');
         if (pied) pied.textContent = formaterTaille(data.fichier ? data.fichier.taille : octets.length) + ' · enregistré';
-        window.GC_toast('Document enregistré.', 'succes');
-        chargerFichiers();
       } catch (err) {
         btn.disabled = !doc.estModifie();
         window.GC_toast(err.message, 'erreur');

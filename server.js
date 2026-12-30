@@ -109,21 +109,30 @@ const TYPES_MIME = {
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
   '.pdf': 'application/pdf',
+  '.wasm': 'application/wasm',
   '.map': 'application/json; charset=utf-8'
 };
 
 // CSP HTTP des pages statiques : identique aux balises <meta> des pages
 // (une seule source de vérité par page pour éviter tout blocage du navigateur).
 const CSP_PAGE_PUBLIQUE = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-const CSP_PAGE_ADMIN = "default-src 'self'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP_PAGE_ADMIN = "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const CSP_PAGE_MARIANSPACE = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const CSP_RESSOURCE = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+// Les workers et chunks d'EmbedPDF sont servis comme ressources : leur CSP
+// doit autoriser le worker à charger le WASM et ses chunks depuis l'origine.
+const CSP_RESSOURCE_EMBEDPDF = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; connect-src 'self' blob: data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self' blob:";
+
+function estCheminEmbedPdf(chemin) {
+  return chemin.replace(/\\/g, '/').includes('/vendor/embedpdf/');
+}
 
 function cspStatique(chemin) {
   const base = path.basename(chemin).toLowerCase();
   if (base === 'app.html') return CSP_PAGE_ADMIN;
   if (base === 'login.html') return CSP_PAGE_PUBLIQUE;
   if (base === 'index.html' && chemin.split(/[\\/]/).includes('marianspace')) return CSP_PAGE_MARIANSPACE;
+  if (estCheminEmbedPdf(chemin)) return CSP_RESSOURCE_EMBEDPDF;
   return CSP_RESSOURCE;
 }
 
@@ -336,7 +345,7 @@ function estRequetePublique(methode, urlBrute) {
   if (/^\/api\/s\/[a-f0-9]{32,64}(?:\/|$)/.test(chemin)) {
     return methode === 'GET' || methode === 'PUT';
   }
-  if (ROUTES_PUBLIQUES_STATIQUES.has(chemin)) {
+  if (ROUTES_PUBLIQUES_STATIQUES.has(chemin) || chemin.startsWith('/vendor/embedpdf/')) {
     return methode === 'GET' || methode === 'HEAD';
   }
   return false;

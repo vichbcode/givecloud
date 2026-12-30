@@ -420,187 +420,169 @@
     };
   }
 
-  function editeurPdf(conteneur, octets, nom, lectureSeule, signaler) {
+  // ── PDF : lecteur et éditeur EmbedPDF v3 auto-hébergé ──
+  var embedpdfPromesse = null;
+  function chargerEmbedPDF() {
+    if (!embedpdfPromesse) {
+      embedpdfPromesse = import('/vendor/embedpdf/embedpdf.js').then(function (mod) {
+        if (!mod || !(mod.default || mod.initViewer)) throw new Error('Module EmbedPDF incomplet.');
+        return mod;
+      }).catch(function (err) {
+        embedpdfPromesse = null;
+        throw new Error('Impossible de charger le lecteur PDF : ' + ((err && err.message) || 'ressource indisponible'));
+      });
+    }
+    return embedpdfPromesse;
+  }
+
+  function editeurPdf(conteneur, octets, nom, lectureSeule, signaler, onEnregistrer) {
     var modifie = false;
-    var enregistreOctets = octets;
-    var dernierOctets = null;
     var detruit = false;
-    var PDFLib = null;
-    var pdfDoc = null;
-    var police = null;
-    var pageCourante = 0;
-    var previewUrl = null;
-    var octetsGeneres = null;
+    var moduleEmbed = null;
+    var elementViewer = null;
+    var viewer = null;
     var zone = creer('div', 'gc-doc gc-doc-pdf');
     conteneur.textContent = '';
     conteneur.appendChild(zone);
     zone.appendChild(creer('p', 'gc-doc-aide', lectureSeule
-      ? 'Lecture seule.'
-      : 'Utilisez les outils pour faire pivoter, supprimer ou ajouter des pages, ou insérer du texte, puis cliquez sur « Enregistrer ».'));
-    var barre = creer('div', 'gc-pdf-outils');
-    var selectPage = document.createElement('select');
-    selectPage.className = 'gc-pdf-page';
-    selectPage.setAttribute('aria-label', 'Page');
-    barre.appendChild(selectPage);
-    var btnGauche = creer('button', 'gc-pdf-btn', '⟲ −90°'); btnGauche.type = 'button';
-    var btnDroite = creer('button', 'gc-pdf-btn', '⟳ +90°'); btnDroite.type = 'button';
-    var btnSuppr = creer('button', 'gc-pdf-btn gc-danger', 'Supprimer la page'); btnSuppr.type = 'button';
-    var btnAjoutPage = creer('button', 'gc-pdf-btn', 'Ajouter une page blanche'); btnAjoutPage.type = 'button';
-    barre.appendChild(btnGauche); barre.appendChild(btnDroite); barre.appendChild(btnSuppr); barre.appendChild(btnAjoutPage);
-    var zoneTexte = creer('div', 'gc-pdf-texte');
-    var champTexte = document.createElement('input');
-    champTexte.type = 'text'; champTexte.placeholder = 'Texte à ajouter…'; champTexte.className = 'gc-pdf-champ-texte';
-    var champX = document.createElement('input'); champX.type = 'number'; champX.value = '40'; champX.step = '1'; champX.title = 'Position X'; champX.className = 'gc-pdf-num';
-    var champY = document.createElement('input'); champY.type = 'number'; champY.value = '40'; champY.step = '1'; champY.title = 'Position Y'; champY.className = 'gc-pdf-num';
-    var champTaille = document.createElement('input'); champTaille.type = 'number'; champTaille.value = '14'; champTaille.min = '6'; champTaille.max = '144'; champTaille.title = 'Taille'; champTaille.className = 'gc-pdf-num';
-    var btnTexte = creer('button', 'gc-pdf-btn', 'Ajouter le texte'); btnTexte.type = 'button';
-    zoneTexte.appendChild(champTexte); zoneTexte.appendChild(creer('span', 'gc-pdf-label', 'X')); zoneTexte.appendChild(champX);
-    zoneTexte.appendChild(creer('span', 'gc-pdf-label', 'Y')); zoneTexte.appendChild(champY);
-    zoneTexte.appendChild(creer('span', 'gc-pdf-label', 'Taille')); zoneTexte.appendChild(champTaille);
-    zoneTexte.appendChild(btnTexte);
-    var etat = creer('p', 'gc-pdf-etat');
+      ? 'Lecture seule — utilisez la barre d’outils pour naviguer, rechercher, sélectionner ou imprimer le PDF.'
+      : 'Aperçu et modification du PDF : annotez, remplissez les formulaires, signez ou réorganisez les pages, puis cliquez sur « Enregistrer ».'));
+    var etat = creer('p', 'gc-pdf-etat', 'Chargement de l’aperçu PDF…');
     etat.setAttribute('role', 'status');
-    var iframe = document.createElement('iframe');
-    iframe.className = 'gc-pdf-apercu';
-    iframe.title = 'Aperçu PDF';
-    if (lectureSeule) {
-      barre.hidden = true;
-      zoneTexte.hidden = true;
-    } else {
-      zone.appendChild(barre);
-      zone.appendChild(zoneTexte);
-    }
+    var hote = creer('div', 'gc-pdf-embed');
+    hote.setAttribute('aria-label', 'Aperçu PDF — ' + nom);
     zone.appendChild(etat);
-    zone.appendChild(iframe);
-    function marquer() {
-      if (modifie) return;
-      modifie = true;
-      if (signaler) signaler(true);
+    zone.appendChild(hote);
+
+    function definirModifie(valeur) {
+      var suivant = Boolean(valeur);
+      if (modifie === suivant) return;
+      modifie = suivant;
+      if (signaler) signaler(suivant);
     }
-    function majSelect() {
-      selectPage.textContent = '';
-      var n = pdfDoc.getPageCount();
-      for (var i = 0; i < n; i++) {
-        var o = document.createElement('option');
-        o.value = String(i);
-        o.textContent = 'Page ' + (i + 1) + ' / ' + n;
-        selectPage.appendChild(o);
+
+    function erreurLisible(err) {
+      var texte = String((err && err.message) || '');
+      if (/worker|wasm|Content-Security-Policy|popover/i.test(texte)) {
+        return 'Impossible de démarrer le lecteur PDF dans ce navigateur ou avec cette politique de sécurité.';
       }
-      if (pageCourante >= n) pageCourante = n - 1;
-      if (pageCourante < 0) pageCourante = 0;
-      selectPage.value = String(pageCourante);
-      btnSuppr.disabled = n <= 1;
+      return texte || 'Impossible de lire ce PDF.';
     }
-    function changerApercu(bytes) {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-      iframe.src = previewUrl;
-    }
-    function regenerer() {
-      return pdfDoc.save().then(function (bytes) {
-        octetsGeneres = bytes;
-        changerApercu(bytes);
-        majSelect();
-      });
-    }
-    function action(fn) {
-      if (lectureSeule) return;
-      etat.textContent = 'Traitement…';
-      Promise.resolve().then(fn).then(function () {
-        marquer();
-        return regenerer();
-      }).then(function () {
-        etat.textContent = '';
-      }).catch(function (err) {
-        etat.textContent = err.message || 'Action impossible.';
-      });
-    }
-    selectPage.addEventListener('change', function () {
-      pageCourante = Math.max(0, Number(selectPage.value) || 0);
-    });
-    btnGauche.addEventListener('click', function () {
-      action(function () {
-        var p = pdfDoc.getPage(pageCourante);
-        var a = (p.getRotation().angle || 0) - 90;
-        p.setRotation(PDFLib.degrees(((a % 360) + 360) % 360));
-      });
-    });
-    btnDroite.addEventListener('click', function () {
-      action(function () {
-        var p = pdfDoc.getPage(pageCourante);
-        var a = (p.getRotation().angle || 0) + 90;
-        p.setRotation(PDFLib.degrees(((a % 360) + 360) % 360));
-      });
-    });
-    btnSuppr.addEventListener('click', function () {
-      action(function () {
-        if (pdfDoc.getPageCount() <= 1) throw new Error('Impossible de supprimer la seule page du PDF.');
-        pdfDoc.removePage(pageCourante);
-        if (pageCourante >= pdfDoc.getPageCount()) pageCourante = pdfDoc.getPageCount() - 1;
-      });
-    });
-    btnAjoutPage.addEventListener('click', function () {
-      action(function () {
-        var taille = pdfDoc.getPage(pageCourante).getSize();
-        pdfDoc.addPage([taille.width, taille.height]);
-        pageCourante = pdfDoc.getPageCount() - 1;
-      });
-    });
-    btnTexte.addEventListener('click', function () {
-      var texte = champTexte.value;
-      if (!texte) { etat.textContent = 'Saisissez un texte à ajouter.'; return; }
-      etat.textContent = 'Traitement…';
-      Promise.resolve().then(function () {
-        if (!police) return pdfDoc.embedFont(PDFLib.StandardFonts.Helvetica).then(function (f) { police = f; });
-      }).then(function () {
-        var p = pdfDoc.getPage(pageCourante);
-        var x = Number(champX.value);
-        var y = Number(champY.value);
-        var taille = Math.max(6, Math.min(144, Number(champTaille.value) || 14));
-        if (!isFinite(x) || !isFinite(y)) throw new Error('Coordonnées invalides.');
-        var lignes = texte.split('\n');
-        lignes.forEach(function (ligne, li) {
-          p.drawText(ligne, { x: x, y: y - li * taille * 1.25, size: taille, font: police, color: PDFLib.rgb(0, 0, 0) });
-        });
-        marquer();
-        return regenerer();
-      }).then(function () {
-        etat.textContent = 'Texte ajouté.';
-      }).catch(function (err) {
-        etat.textContent = /WinAnsi|encode/i.test(String(err && err.message))
-          ? 'Texte non pris en charge par la police PDF standard (caractères spéciaux).'
-          : (err.message || 'Ajout de texte impossible.');
-      });
-    });
-    var pret = chargerPDFLib().then(function (lib) {
-      PDFLib = lib;
-      return PDFLib.PDFDocument.load(enregistreOctets, { ignoreEncryption: true });
-    }).then(function (doc) {
-      if (detruit) return;
-      pdfDoc = doc;
-      changerApercu(enregistreOctets);
-      majSelect();
+
+    var pret = chargerEmbedPDF().then(function (mod) {
+      if (detruit) return null;
+      moduleEmbed = mod;
+      var EmbedPDF = mod.default || mod;
+      var theme = 'system';
+      var themePage = document.documentElement && document.documentElement.getAttribute('data-theme');
+      if (themePage === 'sombre') theme = 'dark';
+      else if (themePage === 'clair') theme = 'light';
+      var config = {
+        target: hote,
+        src: { kind: 'bytes', bytes: octets },
+        theme: theme,
+        readOnly: Boolean(lectureSeule),
+        features: {
+          'documents.open': false,
+          'documents.tabs': false
+        },
+        engine: {
+          assetsUrl: '/vendor/embedpdf/',
+          worker: '/vendor/embedpdf/embedpdf-worker.js',
+          encoderWorker: '/vendor/embedpdf/encoder-worker.js'
+        },
+        saveFile: function (fichier, info) {
+          if (info && info.kind === 'document' && !lectureSeule && typeof onEnregistrer === 'function') {
+            return fichier.arrayBuffer().then(function (tampon) {
+              return onEnregistrer(new Uint8Array(tampon));
+            }).then(function () {
+              definirModifie(false);
+              etat.textContent = 'Enregistré.';
+            }).catch(function (err) {
+              etat.textContent = (err && err.message) || 'Enregistrement impossible.';
+              throw err;
+            });
+          }
+          if (moduleEmbed && typeof moduleEmbed.saveFile === 'function') {
+            return moduleEmbed.saveFile(fichier);
+          }
+        },
+        onReady: function (v) {
+          if (detruit) return;
+          viewer = v;
+          etat.textContent = '';
+          try {
+            v.documents.onUnsavedChangesChanged(function (ev) {
+              if (detruit || !ev) return;
+              definirModifie(Boolean(ev.hasUnsavedChanges));
+              if (ev.hasUnsavedChanges) etat.textContent = 'Modifications non enregistrées.';
+              else if (!etat.textContent || etat.textContent === 'Modifications non enregistrées.') etat.textContent = '';
+            });
+            var etatDoc = v.documents.get();
+            if (etatDoc && etatDoc.hasUnsavedChanges) definirModifie(true);
+          } catch (e) { /* plugin documents indisponible */ }
+        }
+      };
+      elementViewer = EmbedPDF.init(config);
+      if (elementViewer && typeof elementViewer.setAttribute === 'function') {
+        elementViewer.setAttribute('aria-label', 'Lecteur PDF — ' + nom);
+      }
+      return elementViewer;
     }).catch(function (err) {
-      if (!detruit) message(zone, err.message || 'Impossible de lire ce PDF.');
+      if (detruit) return null;
+      moduleEmbed = null;
+      elementViewer = null;
+      viewer = null;
+      message(zone, erreurLisible(err));
+      return null;
     });
+
+    function serialiser() {
+      if (!viewer) return Promise.resolve(octets);
+      var id = null;
+      try { id = viewer.documents.getActiveId(); } catch (e) { id = null; }
+      var p = id ? viewer.documents.download(id) : viewer.documents.download();
+      return Promise.resolve(p).then(function (res) {
+        if (res instanceof Uint8Array) return res;
+        if (res instanceof ArrayBuffer) return new Uint8Array(res);
+        if (res && typeof res.arrayBuffer === 'function') {
+          return res.arrayBuffer().then(function (tampon) { return new Uint8Array(tampon); });
+        }
+        return new Uint8Array(res || []);
+      });
+    }
+
     return {
       type: 'pdf',
       estModifie: function () { return modifie; },
       obtenirOctets: function () {
         return pret.then(function () {
-          if (!modifie) return enregistreOctets;
-          if (octetsGeneres) return octetsGeneres;
-          return pdfDoc.save().then(function (bytes) { octetsGeneres = bytes; return bytes; });
+          if (!modifie || !viewer) return octets;
+          return serialiser();
         });
       },
       marquerEnregistre: function () {
-        if (octetsGeneres) enregistreOctets = octetsGeneres;
-        modifie = false;
-        if (signaler) signaler(false);
+        definirModifie(false);
+        etat.textContent = '';
+        if (!viewer) return Promise.resolve();
+        var id = null;
+        var etatDoc = null;
+        try {
+          id = viewer.documents.getActiveId();
+          etatDoc = viewer.documents.get();
+        } catch (e) { /* ignore */ }
+        if (!id || !etatDoc || !etatDoc.hasUnsavedChanges) return Promise.resolve();
+        return Promise.resolve(viewer.documents.save(id, { saveFile: function () {} })).catch(function () {});
       },
       detruire: function () {
         detruit = true;
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        viewer = null;
+        moduleEmbed = null;
+        // Retirer l'élément déclenche son disconnectedCallback, qui démonte
+        // proprement le viewer et libère le moteur WASM.
+        if (elementViewer && elementViewer.parentNode) elementViewer.parentNode.removeChild(elementViewer);
+        elementViewer = null;
+        if (hote.parentNode) hote.parentNode.removeChild(hote);
       }
     };
   }
@@ -3063,11 +3045,12 @@
     var octets = brut instanceof Uint8Array ? brut : new Uint8Array(brut);
     var lectureSeule = Boolean(options.lectureSeule);
     var signaler = typeof options.onModification === 'function' ? options.onModification : null;
+    var onEnregistrer = typeof options.onEnregistrer === 'function' ? options.onEnregistrer : null;
     var type = options.type || typeDocument(nom, options.mime);
     if (type === 'word') return editeurWord(conteneur, octets, nom, lectureSeule, signaler);
     if (type === 'powerpoint') return editeurPowerPoint(conteneur, octets, nom, lectureSeule, signaler);
     if (type === 'excel') return editeurExcel(conteneur, octets, nom, lectureSeule, signaler);
-    if (type === 'pdf') return editeurPdf(conteneur, octets, nom, lectureSeule, signaler);
+    if (type === 'pdf') return editeurPdf(conteneur, octets, nom, lectureSeule, signaler, onEnregistrer);
     conteneur.textContent = '';
     if (type === 'google') {
       message(conteneur, 'Les fichiers .gdoc, .gsheet et .gslides sont des raccourcis Google Drive et ne contiennent pas le document. Exportez-le en .docx, .pptx ou .xlsx pour le lire et le modifier ici.');

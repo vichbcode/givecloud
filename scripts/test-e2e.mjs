@@ -503,6 +503,8 @@ const htmlMod = await pageMod.text();
 verifie('lien modifiable : page éditeur HTML (200)', pageMod.status === 200 && (pageMod.headers.get('content-type') || '').includes('text/html'), String(pageMod.status));
 verifie('lien modifiable : page charge partage-public.js', htmlMod.includes('/js/partage-public.js') && htmlMod.includes('data-mode="editeur"'));
 verifie('lien modifiable : CSP autorise les scripts locaux', (pageMod.headers.get('content-security-policy') || '').includes("script-src 'self'"));
+const cspModifiable = pageMod.headers.get('content-security-policy') || '';
+verifie('lien modifiable : CSP compatible lecteur PDF EmbedPDF (WASM + frames blob)', cspModifiable.includes("'wasm-unsafe-eval'") && cspModifiable.includes("frame-src 'self' blob:") && cspModifiable.includes("worker-src 'self' blob:"), cspModifiable);
 
 const pageEditMod = await fetch(BASE + `/api/s/${tokenMod}/edit/${fichierMod.id}`);
 const htmlEditMod = await pageEditMod.text();
@@ -791,11 +793,21 @@ verifie('port public : modification écrite sur le disque', Boolean(disquePort &
 for (const ressource of [
   '/js/documents.js', '/js/partage-public.js', '/css/documents.css', '/css/partage-public.css',
   '/vendor/doc/jszip.min.js', '/vendor/doc/xlsx.full.min.js', '/vendor/doc/pdf-lib.min.js',
+  '/vendor/embedpdf/embedpdf.js', '/vendor/embedpdf/embedpdf.wasm',
+  '/vendor/embedpdf/embedpdf-worker.js', '/vendor/embedpdf/encoder-worker.js',
+  '/vendor/embedpdf/chunks/wasm-url-asset-wNdOun8T.js',
   '/marianspace/writer/index.html', '/marianspace/writer/app.js', '/marianspace/writer/style.css',
   '/marianspace/data/index.html', '/marianspace/data/app.js', '/marianspace/data/style.css'
 ]) {
   const r = await fetch(BASE_PUBLIC + ressource);
   verifie(`port public : ressource ${ressource} servie (200)`, r.status === 200, String(r.status));
+  if (ressource.endsWith('.wasm')) {
+    verifie('port public : WASM EmbedPDF servi en application/wasm', (r.headers.get('content-type') || '').includes('application/wasm'), r.headers.get('content-type') || '');
+  }
+  if (ressource.includes('/vendor/embedpdf/')) {
+    const cspRessource = r.headers.get('content-security-policy') || '';
+    verifie(`port public : CSP EmbedPDF adaptée pour ${ressource}`, cspRessource.includes("connect-src 'self'") && cspRessource.includes("'wasm-unsafe-eval'"), cspRessource);
+  }
 }
 
 const cheminsBloques = [
@@ -1004,7 +1016,9 @@ const pageAccueil = await fetch(BASE + '/login.html');
 verifie('page connexion : CSP HTTP stricte', (pageAccueil.headers.get('content-security-policy') || '').includes("script-src 'self'") && !(pageAccueil.headers.get('content-security-policy') || '').includes('unsafe-eval'), pageAccueil.headers.get('content-security-policy') || '');
 verifie('page connexion : COOP/CORP/ nosniff / HSTS', pageAccueil.headers.get('cross-origin-opener-policy') === 'same-origin' && pageAccueil.headers.get('cross-origin-resource-policy') === 'same-origin' && pageAccueil.headers.get('x-content-type-options') === 'nosniff' && (pageAccueil.headers.get('strict-transport-security') || '').includes('max-age='));
 const pageAdmin = await fetch(BASE + '/app.html');
-verifie('page admin : CSP HTTP dédiée', (pageAdmin.headers.get('content-security-policy') || '').includes("script-src 'self' 'unsafe-eval'"));
+const cspAdmin = pageAdmin.headers.get('content-security-policy') || '';
+verifie('page admin : CSP HTTP dédiée', cspAdmin.includes("script-src 'self' 'unsafe-eval'"));
+verifie('page admin : CSP compatible lecteur PDF EmbedPDF (WASM)', cspAdmin.includes("'wasm-unsafe-eval'") && cspAdmin.includes("worker-src 'self' blob:") && cspAdmin.includes("frame-src 'self' blob:"), cspAdmin);
 const staticPost = await fetch(BASE + '/index.html', { method: 'POST', body: 'x' });
 verifie('statique : POST refusé (405)', staticPost.status === 405 && (staticPost.headers.get('allow') || '').includes('GET'), String(staticPost.status));
 const staticCache = await fetch(BASE + '/.env');
@@ -1121,7 +1135,7 @@ verifie('MarianSpace : styles xlsx lus (gras, italique, souligné, alignement)',
 verifie('MarianSpace : app.js ouvre Word/Excel synchroniquement au clic', appJsTexte.includes('function ouvrirDansMarianSpace') && appJsTexte.includes('window.GC_Documents.ouvrirMarianSpace(f.nom, f.type') && appJsTexte.includes("(kind === 'word' || kind === 'excel')"));
 verifie('MarianSpace : bascule vers l’éditeur intégré si popup bloquée', appJsTexte.includes("session.erreur === 'popup'") && appJsTexte.includes('Fenêtre bloquée : autorisez les pop-ups'));
 verifie('MarianSpace : bouton public « Ouvrir dans MarianSpace » pour Word/Excel', partageJsTexte.includes('function ajouterBoutonMarianSpace') && partageJsTexte.includes('ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton, enregistrerOctets)') && partageJsTexte.includes("'Ouvrir dans ' + libelle"));
-verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-5') && pageAppHtml.includes('js/app.js?v=20261230-4'));
+verifie('MarianSpace : versions assets GiveCloud à jour', pageAppHtml.includes('js/documents.js?v=20261230-7') && pageAppHtml.includes('js/app.js?v=20261230-6'));
 const repMarianWriter = await fetch(BASE + '/marianspace/writer/index.html');
 const htmlMarianWriter = await repMarianWriter.text();
 const cspMarianWriter = repMarianWriter.headers.get('content-security-policy') || '';
@@ -1145,6 +1159,21 @@ verifie('MarianSpace Data : Save envoie le classeur à GiveCloud', jsMarianData.
 verifie('GiveCloud admin : enregistrement MarianSpace via PUT /document', appJsTexte.includes('function enregistrerDepuisMarianSpace') && appJsTexte.includes("'/api/files/' + f.id + '/document'") && appJsTexte.includes('onEnregistrer: function (octets)') && appJsTexte.includes('lectureSeule: !estAdmin()') && appJsTexte.includes('estAdmin()'));
 verifie('MarianSpace : lecture seule respectée pour le rôle lecteur', blocMarian.includes('readOnly: Boolean(opts.lectureSeule)') && jsMarianWriter.includes('givecloudLie = !data.readOnly') && jsMarianData.includes('givecloudLie = !donnees.readOnly'));
 verifie('GiveCloud public : enregistrement MarianSpace via PUT /content', partageJsTexte.includes('function enregistrerOctets(octets)') && partageJsTexte.includes('enregistrerOctets(donnees)') && partageJsTexte.includes("method: 'PUT'") && partageJsTexte.includes('Content-Type'));
+
+console.log('\n7h. Lecteur PDF EmbedPDF v3 auto-hébergé');
+const blocPdf = docsJsTexte.slice(
+  docsJsTexte.indexOf('PDF : lecteur et éditeur EmbedPDF'),
+  docsJsTexte.indexOf('PowerPoint : visionneuse de diapositives en lecture seule')
+);
+verifie('EmbedPDF : module auto-hébergé chargé sans CDN', blocPdf.includes('chargerEmbedPDF') && blocPdf.includes("import('/vendor/embedpdf/embedpdf.js')") && !blocPdf.includes('cdn.jsdelivr.net') && !blocPdf.includes('unpkg.com'));
+verifie('EmbedPDF : moteur, worker, WASM et encodeur pointés vers /vendor/embedpdf/', blocPdf.includes("assetsUrl: '/vendor/embedpdf/'") && blocPdf.includes("worker: '/vendor/embedpdf/embedpdf-worker.js'") && blocPdf.includes("encoderWorker: '/vendor/embedpdf/encoder-worker.js'"));
+verifie('EmbedPDF : aperçu et édition (annotations, formulaires, pages, signature)', blocPdf.includes('EmbedPDF.init(config)') && blocPdf.includes("src: { kind: 'bytes', bytes: octets }") && blocPdf.includes("'documents.open': false") && blocPdf.includes("'documents.tabs': false") && blocPdf.includes('gc-pdf-embed'));
+verifie('EmbedPDF : lecture seule et détection des modifications', blocPdf.includes('readOnly: Boolean(lectureSeule)') && blocPdf.includes('onUnsavedChangesChanged') && blocPdf.includes('estModifie: function () { return modifie; }') && blocPdf.includes('obtenirOctets: function ()') && blocPdf.includes('marquerEnregistre: function ()') && blocPdf.includes('detruire: function ()'));
+verifie('EmbedPDF : sauvegarde branchée sur GiveCloud (admin + partage public)', blocPdf.includes('saveFile: function (fichier, info)') && blocPdf.includes("info.kind === 'document'") && blocPdf.includes('onEnregistrer(new Uint8Array(tampon))') && appJsTexte.includes('onEnregistrer: async function (octets)') && partageJsTexte.includes('onEnregistrer: enregistrerOctets') && partageJsTexte.includes('await editeur.marquerEnregistre()'));
+verifie('EmbedPDF : styles du lecteur dans la page', docsCssTexte.includes('.gc-pdf-embed') && docsCssTexte.includes('.gc-pdf-embed embedpdf-viewer'));
+const embedVersion = await fetch(BASE + '/vendor/embedpdf/embedpdf.js');
+const embedTexte = await embedVersion.text();
+verifie('EmbedPDF : point d’entrée vendorisé servi avec les versions attendues', embedVersion.status === 200 && embedTexte.includes('./chunks/wasm-url-asset-wNdOun8T.js') && appJsTexte === (await (await fetch(BASE + '/js/app.js')).text()) && pageAppHtml.includes("'wasm-unsafe-eval'"), String(embedVersion.status));
 const partageWord = await fetch(BASE + '/api/shares', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', cookie },
@@ -1153,7 +1182,7 @@ const partageWord = await fetch(BASE + '/api/shares', {
 const partageWordJson = await partageWord.json();
 const pageWordEditable = await fetch(BASE + `/api/s/${partageWordJson.partage?.token}/edit/${docTeleverse.id}`);
 const htmlWordEditable = await pageWordEditable.text();
-verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-5') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-3') && htmlWordEditable.includes('data-mode="editeur"'), String(pageWordEditable.status));
+verifie('Word : page publique modifiable avec scripts MarianSpace à jour', pageWordEditable.status === 200 && htmlWordEditable.includes('/js/documents.js?v=20261230-7') && htmlWordEditable.includes('/js/partage-public.js?v=20261230-4') && htmlWordEditable.includes('data-mode="editeur"'), String(pageWordEditable.status));
 if (partageWordJson.partage?.id) {
   await fetch(BASE + '/api/shares/' + partageWordJson.partage.id, { method: 'DELETE', headers: { cookie } });
 }

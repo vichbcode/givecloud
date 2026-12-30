@@ -239,6 +239,21 @@
   border-radius: 9px;
   background: #525659;
 }
+.gc-pdf-embed {
+  width: 100%;
+  min-height: 420px;
+  height: 56svh;
+  flex: 1 1 auto;
+  overflow: hidden;
+  border: 1px solid var(--border, #e2e2ee);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+}
+.gc-pdf-embed embedpdf-viewer {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 
 /* PowerPoint — visionneuse de diapositives (lecture seule) */
 .gc-doc-ppt {
@@ -458,7 +473,8 @@
   }
 }
 @media (max-width: 560px) {
-  .gc-pdf-apercu {
+  .gc-pdf-apercu,
+  .gc-pdf-embed {
     min-height: 320px;
     height: 48svh;
   }
