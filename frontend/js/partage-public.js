@@ -89,7 +89,7 @@
     });
   }
 
-  function ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, boutonEnregistrer) {
+  function ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, boutonEnregistrer, enregistrerOctets) {
     if (!window.GC_Documents || !window.GC_Documents.appMarianSpace) return false;
     var app = window.GC_Documents.appMarianSpace(nom, mime);
     if (!app) return false;
@@ -99,7 +99,20 @@
     boutonM.type = 'button';
     boutonM.id = 'gc-marian-btn';
     boutonM.addEventListener('click', function () {
-      var session = window.GC_Documents.ouvrirMarianSpace(nom, mime);
+      var options = {};
+      if (typeof enregistrerOctets === 'function') {
+        options.onEnregistrer = function (donnees) {
+          definirStatut('Enregistrement…');
+          return enregistrerOctets(donnees).then(function (reponse) {
+            definirStatut('Enregistré depuis ' + libelle + '.');
+            return reponse;
+          }).catch(function (err) {
+            definirStatut((err && err.message) || 'Enregistrement impossible.');
+            throw err;
+          });
+        };
+      }
+      var session = window.GC_Documents.ouvrirMarianSpace(nom, mime, options);
       if (!session || !session.fenetre) {
         definirStatut('Fenêtre bloquée — autorisez les pop-ups pour ouvrir dans ' + libelle + '.');
         return;
@@ -140,6 +153,19 @@
       bouton.disabled = !estModifie;
       if (estModifie) definirStatut('Modifié — non enregistré.');
       else definirStatut('');
+    }
+
+    function enregistrerOctets(octets) {
+      return fetch(urlContenu, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: octets
+      }).then(function (rep) {
+        return rep.json().catch(function () { return {}; }).then(function (data) {
+          if (!rep.ok) throw new Error(data.error || 'Enregistrement impossible.');
+          return data;
+        });
+      });
     }
 
     bouton.addEventListener('click', async function () {
@@ -190,7 +216,7 @@
       var octets = new Uint8Array(await rep.arrayBuffer());
       var typeDoc = window.GC_Documents ? window.GC_Documents.typeDocument(nom, mime) : null;
       if (typeDoc && window.GC_Documents) {
-        ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton);
+        ajouterBoutonMarianSpace(nom, mime, octets, definirStatut, bouton, enregistrerOctets);
         var powerpointLectureSeule = typeDoc === 'powerpoint';
         if (powerpointLectureSeule) {
           bouton.hidden = true;

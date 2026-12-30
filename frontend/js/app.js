@@ -994,6 +994,22 @@
 
   // ═════════ Visionneuse universelle + éditeur de code ═════════
 
+  async function enregistrerDepuisMarianSpace(f, octets) {
+    if (!estAdmin()) throw new Error('Modification réservée à l’administrateur.');
+    const r = await fetch(API + '/api/files/' + f.id + '/document', {
+      method: 'PUT',
+      credentials: credentials(),
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: octets
+    });
+    const data = await r.json().catch(function () { return {}; });
+    if (!r.ok) throw new Error(data.error || 'Enregistrement impossible.');
+    if (data.fichier && typeof data.fichier.taille === 'number') f.taille = data.fichier.taille;
+    window.GC_toast('« ' + f.nom + ' » enregistré dans GiveCloud.', 'succes');
+    if (typeof chargerFichiers === 'function') chargerFichiers();
+    return data;
+  }
+
   async function ouvrirDansMarianSpace(f, url, session) {
     if (!session || session.erreur === 'popup' || !session.fenetre) {
       window.GC_toast('Fenêtre bloquée : autorisez les pop-ups pour ouvrir ce document dans MarianSpace.', 'erreur');
@@ -1019,7 +1035,12 @@
     // Word (.docx/.docm) et Excel : ouverture dans MarianSpace, fenêtre ouverte
     // synchroniquement pendant le clic pour ne pas être bloquée par le navigateur.
     if ((kind === 'word' || kind === 'excel') && window.GC_Documents && window.GC_Documents.ouvrirMarianSpace) {
-      const session = window.GC_Documents.ouvrirMarianSpace(f.nom, f.type || '');
+      const session = window.GC_Documents.ouvrirMarianSpace(f.nom, f.type || '', {
+        lectureSeule: !estAdmin(),
+        onEnregistrer: function (octets) {
+          return enregistrerDepuisMarianSpace(f, octets);
+        }
+      });
       if (session) {
         ouvrirDansMarianSpace(f, url, session);
         return;

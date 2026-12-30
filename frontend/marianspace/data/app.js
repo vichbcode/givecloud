@@ -25,6 +25,13 @@ const selectionInfo = document.getElementById("selectionInfo");
 
 const MAX_FEUILLE_LIGNES = 1000;
 const MAX_FEUILLE_COLONNES = 100;
+const GIVECLOUD_TIMEOUT_MS = 20000;
+
+let givecloudOrigine = "*";
+let givecloudLie = false;
+let givecloudNom = "";
+let givecloudSeq = 0;
+let givecloudAttente = null;
 
 let sheets = [{ name: "Sheet1", rows: 26, cols: 12, data: creerGrille(26, 12) }];
 let activeSheet = 0;
@@ -473,26 +480,43 @@ newBtn.addEventListener("click", () => {
     }
 });
 
-saveMwbBtn.addEventListener("click", () => {
+function construireClasseurPayload() {
     ecrireFeuilleActive();
     const nom = workbookName.value || "Untitled workbook";
-    let payload;
     if (sheets.length === 1) {
         const feuille = sheets[0];
-        payload = { version: 1, name: nom, rows: feuille.rows, cols: feuille.cols, data: feuille.data };
-    } else {
-        payload = {
-            version: 2,
-            name: nom,
-            active: activeSheet,
-            sheets: sheets.map((feuille) => ({
-                name: feuille.name,
-                rows: feuille.rows,
-                cols: feuille.cols,
-                data: feuille.data
-            }))
-        };
+        return { version: 1, name: nom, rows: feuille.rows, cols: feuille.cols, data: feuille.data };
     }
+    return {
+        version: 2,
+        name: nom,
+        active: activeSheet,
+        sheets: sheets.map((feuille) => ({
+            name: feuille.name,
+            rows: feuille.rows,
+            cols: feuille.cols,
+            data: feuille.data
+        }))
+    };
+}
+
+saveMwbBtn.addEventListener("click", async () => {
+    const payload = construireClasseurPayload();
+    if (givecloudLie && window.opener && !window.opener.closed) {
+        saveMwbBtn.disabled = true;
+        showToast("Saving to GiveCloud…");
+        try {
+            await sauvegarderDansGiveCloud(payload);
+            showToast("Saved to GiveCloud");
+        } catch (error) {
+            console.error(error);
+            showToast("Save failed: " + ((error && error.message) || "GiveCloud"));
+        } finally {
+            saveMwbBtn.disabled = false;
+        }
+        return;
+    }
+    const nom = payload.name || "Untitled workbook";
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -575,10 +599,53 @@ function annoncerPretGiveCloud() {
     }
 }
 
+function sauvegarderDansGiveCloud(payload) {
+    if (!window.opener || window.opener.closed) {
+        givecloudLie = false;
+        return Promise.reject(new Error("GiveCloud window is closed"));
+    }
+    return new Promise((resolve, reject) => {
+        const id = "data-" + Date.now() + "-" + (++givecloudSeq);
+        const minuterie = setTimeout(() => {
+            if (givecloudAttente && givecloudAttente.id === id) givecloudAttente = null;
+            reject(new Error("GiveCloud did not respond"));
+        }, GIVECLOUD_TIMEOUT_MS);
+        givecloudAttente = { id, resolve, reject, minuterie };
+        try {
+            window.opener.postMessage({
+                type: "givecloud:save-data",
+                app: "data",
+                id,
+                name: workbookName.value || "Untitled workbook",
+                workbook: payload
+            }, givecloudOrigine || "*");
+        } catch (error) {
+            clearTimeout(minuterie);
+            givecloudAttente = null;
+            reject(error);
+        }
+    });
+}
+
+function traiterResultatSauvegardeGiveCloud(data) {
+    if (!givecloudAttente) return;
+    if (data.id && givecloudAttente.id && data.id !== givecloudAttente.id) return;
+    const attente = givecloudAttente;
+    givecloudAttente = null;
+    clearTimeout(attente.minuterie);
+    if (data.ok) attente.resolve(data);
+    else attente.reject(new Error(data.error || "Enregistrement impossible"));
+}
+
 window.addEventListener("message", (event) => {
     if (!window.opener || event.source !== window.opener) return;
     const donnees = event.data;
     if (!donnees || typeof donnees !== "object") return;
+    if (donnees.type === "givecloud:save-result") {
+        if (donnees.app && donnees.app !== "data") return;
+        traiterResultatSauvegardeGiveCloud(donnees);
+        return;
+    }
     if (donnees.type !== "givecloud:open-data") return;
     if (donnees.app && donnees.app !== "data") return;
     let ok = false;
@@ -590,6 +657,11 @@ window.addEventListener("message", (event) => {
     } catch (error) {
         console.error(error);
         showToast("Invalid workbook");
+    }
+    if (ok) {
+        givecloudLie = !donnees.readOnly;
+        givecloudOrigine = event.origin && event.origin !== "null" ? event.origin : "*";
+        givecloudNom = nom;
     }
     try {
         window.opener.postMessage({

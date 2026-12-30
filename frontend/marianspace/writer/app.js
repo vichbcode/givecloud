@@ -15,6 +15,12 @@ const charCountEl = document.getElementById("charCount");
 const toast = document.getElementById("toast");
 
 const STORAGE_KEY = "marianSpaceWriter_doc";
+const GIVECLOUD_TIMEOUT_MS = 20000;
+let givecloudOrigine = "*";
+let givecloudLie = false;
+let givecloudNom = "";
+let givecloudSeq = 0;
+let givecloudAttente = null;
 
 function showToast(message) {
     toast.textContent = message;
@@ -54,7 +60,24 @@ fontSize.addEventListener("change", () => {
     exec("fontSize", fontSize.value);
 });
 
-saveBtn.addEventListener("click", () => {
+saveBtn.addEventListener("click", async () => {
+    if (givecloudLie && window.opener && !window.opener.closed) {
+        saveBtn.disabled = true;
+        showToast("Saving to GiveCloud…");
+        try {
+            await sauvegarderDansGiveCloud({
+                title: docTitle.value || "Untitled document",
+                html: editor.innerHTML,
+            });
+            showToast("Saved to GiveCloud");
+        } catch (error) {
+            console.error(error);
+            showToast("Save failed: " + ((error && error.message) || "GiveCloud"));
+        } finally {
+            saveBtn.disabled = false;
+        }
+        return;
+    }
     const data = {
         title: docTitle.value || "Untitled document",
         content: editor.innerHTML,
@@ -390,13 +413,62 @@ function annoncerPretGiveCloud() {
     }
 }
 
+function sauvegarderDansGiveCloud(donnees) {
+    if (!window.opener || window.opener.closed) {
+        givecloudLie = false;
+        return Promise.reject(new Error("GiveCloud window is closed"));
+    }
+    return new Promise((resolve, reject) => {
+        const id = "writer-" + Date.now() + "-" + (++givecloudSeq);
+        const minuterie = setTimeout(() => {
+            if (givecloudAttente && givecloudAttente.id === id) givecloudAttente = null;
+            reject(new Error("GiveCloud did not respond"));
+        }, GIVECLOUD_TIMEOUT_MS);
+        givecloudAttente = { id, resolve, reject, minuterie };
+        try {
+            window.opener.postMessage({
+                type: "givecloud:save-document",
+                app: "writer",
+                id,
+                name: givecloudNom,
+                title: donnees.title,
+                html: donnees.html
+            }, givecloudOrigine || "*");
+        } catch (error) {
+            clearTimeout(minuterie);
+            givecloudAttente = null;
+            reject(error);
+        }
+    });
+}
+
+function traiterResultatSauvegardeGiveCloud(data) {
+    if (!givecloudAttente) return;
+    if (data.id && givecloudAttente.id && data.id !== givecloudAttente.id) return;
+    const attente = givecloudAttente;
+    givecloudAttente = null;
+    clearTimeout(attente.minuterie);
+    if (data.ok) attente.resolve(data);
+    else attente.reject(new Error(data.error || "Enregistrement impossible"));
+}
+
 window.addEventListener("message", (event) => {
     if (!window.opener || event.source !== window.opener) return;
     const data = event.data;
     if (!data || typeof data !== "object") return;
+    if (data.type === "givecloud:save-result") {
+        if (data.app && data.app !== "writer") return;
+        traiterResultatSauvegardeGiveCloud(data);
+        return;
+    }
     if (data.type !== "givecloud:open-document") return;
     if (data.app && data.app !== "writer") return;
     const ok = chargerDocumentGiveCloud(data);
+    if (ok) {
+        givecloudLie = !data.readOnly;
+        givecloudOrigine = event.origin && event.origin !== "null" ? event.origin : "*";
+        givecloudNom = typeof data.name === "string" ? data.name : "";
+    }
     try {
         window.opener.postMessage({
             type: "marian-space:document-loaded",

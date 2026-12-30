@@ -1849,6 +1849,1023 @@
     });
   }
 
+  // ── Retour MarianSpace → GiveCloud : HTML → DOCX et classeur → XLSX ──
+  function escXmlDoc(texte) {
+    return String(texte == null ? '' : texte)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+  function couleurHexDoc(valeur) {
+    var s = String(valeur || '').trim().toLowerCase();
+    if (!s) return '';
+    if (COULEURS_PRESET_PPT[s]) return COULEURS_PRESET_PPT[s];
+    var m = s.match(/^#([0-9a-f]{3})$/);
+    if (m) return (m[1][0] + m[1][0] + m[1][1] + m[1][1] + m[1][2] + m[1][2]).toUpperCase();
+    m = s.match(/^#([0-9a-f]{6})$/);
+    if (m) return m[1].toUpperCase();
+    m = s.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+    if (m) {
+      function hx(n) {
+        var v = Math.max(0, Math.min(255, parseInt(n, 10) || 0)).toString(16).toUpperCase();
+        return v.length < 2 ? '0' + v : v;
+      }
+      return hx(m[1]) + hx(m[2]) + hx(m[3]);
+    }
+    return '';
+  }
+  function styleCssDoc(el) {
+    var out = {};
+    if (!el || !el.getAttribute) return out;
+    var brut = el.getAttribute('style');
+    if (!brut) return out;
+    String(brut).split(';').forEach(function (declaration) {
+      var i = declaration.indexOf(':');
+      if (i < 0) return;
+      var prop = declaration.slice(0, i).trim().toLowerCase();
+      var val = declaration.slice(i + 1).trim();
+      if (prop && val) out[prop] = val;
+    });
+    return out;
+  }
+  function etatInlineDoc(base) {
+    var b = base || {};
+    return {
+      bold: !!b.bold, italic: !!b.italic, underline: !!b.underline, strike: !!b.strike,
+      color: b.color || '', bg: b.bg || '', font: b.font || '', size: b.size || 0,
+      vertAlign: b.vertAlign || '', lien: !!b.lien
+    };
+  }
+  function tailleHalfPointsDoc(valeur) {
+    var m = String(valeur || '').trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(pt|px|em|rem)?$/);
+    if (!m) return 0;
+    var n = parseFloat(m[1]);
+    if (!isFinite(n) || n <= 0) return 0;
+    var u = m[2] || 'px';
+    var pt = u === 'px' ? n * 0.75 : (u === 'em' || u === 'rem' ? n * 12 : n);
+    return Math.max(8, Math.min(288, Math.round(pt * 2)));
+  }
+  function appliquerStyleCssDoc(css, etat) {
+    var poids = String(css['font-weight'] || '').trim().toLowerCase();
+    if (poids) {
+      if (poids === 'bold' || poids === 'bolder') etat.bold = true;
+      else if (/^\d+$/.test(poids)) etat.bold = parseInt(poids, 10) >= 600;
+      else if (poids === 'normal' || poids === 'lighter') etat.bold = false;
+    }
+    var stylePolice = String(css['font-style'] || '').trim().toLowerCase();
+    if (stylePolice === 'italic' || stylePolice === 'oblique') etat.italic = true;
+    else if (stylePolice === 'normal') etat.italic = false;
+    var deco = String(css['text-decoration'] || css['text-decoration-line'] || '').toLowerCase();
+    if (deco) {
+      if (/\bnone\b/.test(deco)) { etat.underline = false; etat.strike = false; }
+      if (/\bunderline\b/.test(deco)) etat.underline = true;
+      if (/\bline-through\b/.test(deco)) etat.strike = true;
+    }
+    if (css.color) {
+      var couleur = couleurHexDoc(css.color);
+      if (couleur) etat.color = couleur;
+    }
+    if (css['background-color']) {
+      if (/transparent/i.test(css['background-color'])) etat.bg = '';
+      else {
+        var fond = couleurHexDoc(css['background-color']);
+        if (fond) etat.bg = fond;
+      }
+    }
+    if (css['font-family']) {
+      var famille = css['font-family'].split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+      if (famille) etat.font = famille;
+    }
+    if (css['font-size']) {
+      var taille = tailleHalfPointsDoc(css['font-size']);
+      if (taille) etat.size = taille;
+    }
+    var valign = String(css['vertical-align'] || '').trim().toLowerCase();
+    if (valign === 'super') etat.vertAlign = 'superscript';
+    else if (valign === 'sub') etat.vertAlign = 'subscript';
+  }
+  function etatElementDoc(el, etat) {
+    var tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+    var suivant = etatInlineDoc(etat);
+    if (tag === 'B' || tag === 'STRONG') suivant.bold = true;
+    else if (tag === 'I' || tag === 'EM') suivant.italic = true;
+    else if (tag === 'U' || tag === 'INS') suivant.underline = true;
+    else if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') suivant.strike = true;
+    else if (tag === 'SUP') suivant.vertAlign = 'superscript';
+    else if (tag === 'SUB') suivant.vertAlign = 'subscript';
+    else if (tag === 'CODE' || tag === 'KBD' || tag === 'SAMP') suivant.font = 'Consolas';
+    if (tag === 'FONT') {
+      var face = el.getAttribute('face');
+      if (face) suivant.font = face.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+      var tailleFont = parseInt(el.getAttribute('size'), 10);
+      if (tailleFont >= 1 && tailleFont <= 7) suivant.size = [16, 20, 24, 28, 36, 48, 72][tailleFont - 1];
+    }
+    var css = styleCssDoc(el);
+    if (css.color || css['font-weight'] || css['font-style'] || css['text-decoration'] || css['background-color'] || css['font-size'] || css['font-family'] || css['vertical-align']) {
+      appliquerStyleCssDoc(css, suivant);
+    }
+    return suivant;
+  }
+  function alignCssDoc(valeur) {
+    var s = String(valeur || '').trim().toLowerCase();
+    if (s === 'center') return 'center';
+    if (s === 'right' || s === 'end') return 'right';
+    if (s === 'justify') return 'both';
+    if (s === 'left' || s === 'start') return 'left';
+    return '';
+  }
+  function indentCssDoc(valeur) {
+    var m = String(valeur || '').trim().toLowerCase().match(/^(-?\d+(?:\.\d+)?)(px|pt|in|cm|mm|em|rem)?$/);
+    if (!m) return 0;
+    var n = parseFloat(m[1]);
+    if (!isFinite(n) || n <= 0) return 0;
+    var u = m[2] || 'px';
+    if (u === 'px') return n * 15;
+    if (u === 'pt') return n * 20;
+    if (u === 'in') return n * 1440;
+    if (u === 'cm') return n * 567;
+    if (u === 'mm') return n * 56.7;
+    if (u === 'em' || u === 'rem') return n * 240;
+    return 0;
+  }
+  function urlLienDocSure(url) {
+    var v = String(url || '').trim();
+    return /^(https?:\/\/|mailto:)/i.test(v) ? v : '';
+  }
+  function ajouterRunTexteDoc(items, texte, etat, pre) {
+    var t = String(texte == null ? '' : texte);
+    if (!t) return;
+    if (pre) {
+      t = t.replace(/\r\n?/g, '\n');
+      t.split('\n').forEach(function (ligne, index) {
+        if (index > 0) items.push({ kind: 'run', br: true, style: etat });
+        if (ligne) items.push({ kind: 'run', text: ligne, style: etat });
+      });
+      return;
+    }
+    t = t.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[ \n]+/g, ' ');
+    if (t) items.push({ kind: 'run', text: t, style: etat });
+  }
+  function collecterInlineDoc(noeud, etat, items, gestionRels, pre) {
+    if (!noeud) return;
+    if (noeud.nodeType === 3) {
+      ajouterRunTexteDoc(items, noeud.nodeValue || '', etat, pre);
+      return;
+    }
+    if (noeud.nodeType !== 1) return;
+    var tag = noeud.tagName ? String(noeud.tagName).toUpperCase() : '';
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEMPLATE' || tag === 'IFRAME' || tag === 'OBJECT' || tag === 'SVG') return;
+    if (tag === 'BR') {
+      items.push({ kind: 'run', br: true, style: etatInlineDoc(etat) });
+      return;
+    }
+    var suivant = etatElementDoc(noeud, etat);
+    if (tag === 'A') {
+      var href = urlLienDocSure(noeud.getAttribute('href'));
+      if (href) {
+        var rid = gestionRels.ajouter(href);
+        var runs = [];
+        var etatLien = etatInlineDoc(suivant);
+        etatLien.lien = true;
+        Array.prototype.slice.call(noeud.childNodes || []).forEach(function (enfant) {
+          collecterInlineDoc(enfant, etatLien, runs, gestionRels, pre);
+        });
+        if (runs.length) items.push({ kind: 'link', rid: rid, runs: runs });
+        return;
+      }
+    }
+    Array.prototype.slice.call(noeud.childNodes || []).forEach(function (enfant) {
+      collecterInlineDoc(enfant, suivant, items, gestionRels, pre);
+    });
+  }
+  function nettoyerRunsDoc(runs) {
+    var out = [];
+    (runs || []).forEach(function (r) {
+      if (r.br) out.push(r);
+      else if (r.text) out.push(r);
+    });
+    while (out.length && !out[0].br) {
+      out[0].text = String(out[0].text || '').replace(/^\s+/, '');
+      if (out[0].text) break;
+      out.shift();
+    }
+    while (out.length && !out[out.length - 1].br) {
+      var dernier = out[out.length - 1];
+      dernier.text = String(dernier.text || '').replace(/\s+$/, '');
+      if (dernier.text) break;
+      out.pop();
+    }
+    return out;
+  }
+  function nettoyerItemsDoc(items) {
+    var out = [];
+    (items || []).forEach(function (item) {
+      if (item.kind === 'link') {
+        var runs = nettoyerRunsDoc(item.runs || []);
+        if (runs.length) out.push({ kind: 'link', rid: item.rid, runs: runs });
+      } else if (item.br) {
+        out.push(item);
+      } else if (item.text) {
+        out.push(item);
+      }
+    });
+    while (out.length) {
+      var premier = out[0];
+      if (premier.kind === 'link') {
+        premier.runs = nettoyerRunsDoc(premier.runs);
+        if (premier.runs.length) break;
+        out.shift();
+      } else {
+        if (premier.br) break;
+        premier.text = String(premier.text || '').replace(/^\s+/, '');
+        if (premier.text) break;
+        out.shift();
+      }
+    }
+    while (out.length) {
+      var dernier = out[out.length - 1];
+      if (dernier.kind === 'link') {
+        dernier.runs = nettoyerRunsDoc(dernier.runs);
+        if (dernier.runs.length) break;
+        out.pop();
+      } else {
+        if (dernier.br) break;
+        dernier.text = String(dernier.text || '').replace(/\s+$/, '');
+        if (dernier.text) break;
+        out.pop();
+      }
+    }
+    return out;
+  }
+  function runPropsXmlDoc(style) {
+    if (!style) return '';
+    var parts = [];
+    if (style.lien) parts.push('<w:rStyle w:val="Hyperlink"/>');
+    if (style.font) parts.push('<w:rFonts w:ascii="' + escXmlDoc(style.font) + '" w:hAnsi="' + escXmlDoc(style.font) + '"/>');
+    if (style.bold) parts.push('<w:b/><w:bCs/>');
+    if (style.italic) parts.push('<w:i/><w:iCs/>');
+    if (style.strike) parts.push('<w:strike/>');
+    if (style.color) parts.push('<w:color w:val="' + escXmlDoc(style.color) + '"/>');
+    if (style.size) parts.push('<w:sz w:val="' + style.size + '"/><w:szCs w:val="' + style.size + '"/>');
+    if (style.underline) parts.push('<w:u w:val="single"/>');
+    if (style.bg) parts.push('<w:shd w:val="clear" w:color="auto" w:fill="' + escXmlDoc(style.bg) + '"/>');
+    if (style.vertAlign) parts.push('<w:vertAlign w:val="' + style.vertAlign + '"/>');
+    return parts.length ? '<w:rPr>' + parts.join('') + '</w:rPr>' : '';
+  }
+  function runXmlDoc(run) {
+    if (!run) return '';
+    if (run.br) return '<w:r>' + runPropsXmlDoc(run.style) + '<w:br/></w:r>';
+    var t = String(run.text == null ? '' : run.text);
+    if (!t) return '';
+    var preserve = /^\s|\s$/.test(t);
+    return '<w:r>' + runPropsXmlDoc(run.style) + '<w:t' + (preserve ? ' xml:space="preserve"' : '') + '>' + escXmlDoc(t) + '</w:t></w:r>';
+  }
+  function runsXmlDoc(runs) {
+    return (runs || []).map(runXmlDoc).join('');
+  }
+  function paragrapheXmlDoc(bloc) {
+    var pPr = [];
+    if (bloc.styleId) pPr.push('<w:pStyle w:val="' + escXmlDoc(bloc.styleId) + '"/>');
+    if (bloc.numId) pPr.push('<w:numPr><w:ilvl w:val="' + (bloc.ilvl || 0) + '"/><w:numId w:val="' + bloc.numId + '"/></w:numPr>');
+    if (bloc.borderBottom) pPr.push('<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr>');
+    if (bloc.indent > 0) pPr.push('<w:ind w:left="' + Math.round(bloc.indent) + '"/>');
+    if (bloc.align === 'center' || bloc.align === 'right' || bloc.align === 'both') pPr.push('<w:jc w:val="' + bloc.align + '"/>');
+    var pPrXml = pPr.length ? '<w:pPr>' + pPr.join('') + '</w:pPr>' : '';
+    var contenu = '';
+    (bloc.items || []).forEach(function (item) {
+      if (item.kind === 'link') {
+        contenu += '<w:hyperlink r:id="' + escXmlDoc(item.rid) + '">' + runsXmlDoc(item.runs) + '</w:hyperlink>';
+      } else {
+        contenu += runXmlDoc(item);
+      }
+    });
+    return '<w:p>' + pPrXml + contenu + '</w:p>';
+  }
+  function blocXmlDoc(bloc) {
+    if (!bloc) return '';
+    if (bloc.type === 'table') return bloc.xml || '';
+    return paragrapheXmlDoc(bloc);
+  }
+  function xmlStylesDocx() {
+    var styles = [
+      '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>',
+      '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>',
+      '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>'
+    ];
+    var tailles = [40, 32, 28, 26, 24, 22];
+    for (var i = 1; i <= 6; i++) {
+      styles.push('<w:style w:type="paragraph" w:styleId="Heading' + i + '"><w:name w:val="heading ' + i + '"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="' + (i - 1) + '"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + tailles[i - 1] + '"/><w:szCs w:val="' + tailles[i - 1] + '"/></w:rPr></w:style>');
+    }
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<w:styles xmlns:w="' + W_NS + '">' +
+      '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="fr-FR"/></w:rPr></w:rPrDefault>' +
+      '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+      styles.join('') + '</w:styles>';
+  }
+  function xmlNumberingDocx() {
+    function abstractNum(id, format, textes) {
+      var levels = '';
+      for (var lvl = 0; lvl < 3; lvl++) {
+        var texte = textes[lvl];
+        var indent = 720 * (lvl + 1);
+        var police = format === 'bullet'
+          ? '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:hint="default"/></w:rPr>'
+          : '';
+        levels += '<w:lvl w:ilvl="' + lvl + '"><w:start w:val="1"/><w:numFmt w:val="' + format + '"/><w:lvlText w:val="' + texte + '"/>' +
+          '<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="' + indent + '" w:hanging="360"/></w:pPr>' + police + '</w:lvl>';
+      }
+      return '<w:abstractNum w:abstractNumId="' + id + '"><w:multiLevelType w:val="hybridMultilevel"/>' + levels + '</w:abstractNum>';
+    }
+    var tirets = ['\u2022', '\u25E6', '\u25AA'];
+    var nombres = ['%1.', '%1.%2.', '%1.%2.%3.'];
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<w:numbering xmlns:w="' + W_NS + '">' +
+      abstractNum(0, 'bullet', tirets) +
+      abstractNum(1, 'decimal', nombres) +
+      '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' +
+      '<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>' +
+      '</w:numbering>';
+  }
+  function creerGestionRelsDoc() {
+    return {
+      liste: [],
+      parCible: {},
+      nextId: 3,
+      ajouter: function (cible) {
+        if (this.parCible[cible]) return this.parCible[cible];
+        var id = 'rId' + (this.nextId++);
+        this.liste.push({ id: id, cible: cible });
+        this.parCible[cible] = id;
+        return id;
+      }
+    };
+  }
+  function convertirHtmlEnDocx(html, titre) {
+    return chargerJSZip().then(function (JSZip) {
+      var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+      var racine = doc.body || doc.documentElement;
+      var gestionRels = creerGestionRelsDoc();
+      var BALISES_BLOC = {
+        P: 1, DIV: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1,
+        UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, HR: 1,
+        SECTION: 1, ARTICLE: 1, MAIN: 1, HEADER: 1, FOOTER: 1, ASIDE: 1,
+        NAV: 1, FIGURE: 1, FIGCAPTION: 1, ADDRESS: 1, DETAILS: 1, SUMMARY: 1
+      };
+      function estBloc(el) {
+        return Boolean(el && el.nodeType === 1 && BALISES_BLOC[String(el.tagName || '').toUpperCase()]);
+      }
+      function contientBloc(el) {
+        var enfants = el && el.children ? Array.prototype.slice.call(el.children) : [];
+        return enfants.some(estBloc);
+      }
+      function infosBloc(el, etatBase) {
+        var css = styleCssDoc(el);
+        var align = alignCssDoc(css['text-align'] || (el.getAttribute && el.getAttribute('align')) || '');
+        var indent = indentCssDoc(css['margin-left']) + indentCssDoc(css['padding-left']);
+        return { etat: etatElementDoc(el, etatBase), align: align, indent: indent };
+      }
+      function blocParagraphe(items, styleId, align, indent, borderBottom, liste) {
+        return {
+          type: 'p', items: nettoyerItemsDoc(items), styleId: styleId || '',
+          align: align || '', indent: Math.max(0, indent || 0), borderBottom: !!borderBottom,
+          numId: liste ? liste.numId : 0, ilvl: liste ? liste.ilvl : 0
+        };
+      }
+      function collecterEnfantsInline(el, etat, items, pre) {
+        Array.prototype.slice.call(el.childNodes || []).forEach(function (enfant) {
+          collecterInlineDoc(enfant, etat, items, gestionRels, pre);
+        });
+      }
+      function traiterConteneur(parent, ctx, cible, liste) {
+        var items = [];
+        function vider() {
+          if (!items.length) return;
+          var propres = nettoyerItemsDoc(items);
+          items = [];
+          if (!propres.length) return;
+          cible.push(blocParagraphe(propres, '', ctx.align, ctx.indent, false, liste));
+        }
+        Array.prototype.slice.call(parent.childNodes || []).forEach(function (noeud) {
+          if (noeud.nodeType === 3) {
+            collecterInlineDoc(noeud, ctx.etat, items, gestionRels, ctx.pre);
+            return;
+          }
+          if (noeud.nodeType !== 1) return;
+          var tag = String(noeud.tagName || '').toUpperCase();
+          if (!BALISES_BLOC[tag]) {
+            collecterInlineDoc(noeud, ctx.etat, items, gestionRels, ctx.pre);
+            return;
+          }
+          vider();
+          traiterBloc(noeud, ctx, cible, liste);
+        });
+        vider();
+      }
+      function traiterBloc(el, ctx, cible, liste) {
+        var tag = String(el.tagName || '').toUpperCase();
+        var infos = infosBloc(el, ctx.etat);
+        var align = infos.align || ctx.align;
+        var indent = ctx.indent + infos.indent;
+        var nouveauCtx = { etat: infos.etat, align: align, indent: indent, pre: ctx.pre };
+        if (/^H[1-6]$/.test(tag)) {
+          var itemsTitre = [];
+          collecterEnfantsInline(el, infos.etat, itemsTitre, ctx.pre);
+          cible.push(blocParagraphe(itemsTitre, 'Heading' + tag.charAt(1), align, indent, false, liste));
+          return;
+        }
+        if (tag === 'P') {
+          var itemsP = [];
+          collecterEnfantsInline(el, infos.etat, itemsP, ctx.pre);
+          cible.push(blocParagraphe(itemsP, '', align, indent, false, liste));
+          return;
+        }
+        if (tag === 'HR') {
+          cible.push(blocParagraphe([], '', align, indent, true, liste));
+          return;
+        }
+        if (tag === 'PRE') {
+          var etatPre = etatInlineDoc(infos.etat);
+          if (!etatPre.font) etatPre.font = 'Consolas';
+          if (!etatPre.bg) etatPre.bg = 'F6F8FA';
+          var itemsPre = [];
+          collecterEnfantsInline(el, etatPre, itemsPre, true);
+          cible.push(blocParagraphe(itemsPre, '', align, indent, false, liste));
+          return;
+        }
+        if (tag === 'BLOCKQUOTE') {
+          nouveauCtx.indent = indent + 720;
+          traiterConteneur(el, nouveauCtx, cible, liste);
+          return;
+        }
+        if (tag === 'UL' || tag === 'OL') {
+          traiterListe(el, ctx, cible, liste ? liste.ilvl + 1 : 0);
+          return;
+        }
+        if (tag === 'TABLE') {
+          cible.push({ type: 'table', xml: creerTableXml(el, nouveauCtx) });
+          return;
+        }
+        if (tag === 'LI') {
+          traiterItemListe(el, ctx, cible, liste || { numId: 1, ilvl: 0 });
+          return;
+        }
+        if (tag === 'DIV' && !contientBloc(el)) {
+          var itemsDiv = [];
+          collecterEnfantsInline(el, infos.etat, itemsDiv, ctx.pre);
+          cible.push(blocParagraphe(itemsDiv, '', align, indent, false, liste));
+          return;
+        }
+        if (contientBloc(el)) {
+          traiterConteneur(el, nouveauCtx, cible, liste);
+        } else {
+          var itemsBloc = [];
+          collecterEnfantsInline(el, infos.etat, itemsBloc, ctx.pre);
+          cible.push(blocParagraphe(itemsBloc, '', align, indent, false, liste));
+        }
+      }
+      function traiterListe(listeEl, ctx, cible, niveau) {
+        var tag = String(listeEl.tagName || '').toUpperCase();
+        var numId = tag === 'OL' ? 2 : 1;
+        var infos = infosBloc(listeEl, ctx.etat);
+        var ctxListe = {
+          etat: infos.etat,
+          align: infos.align || ctx.align,
+          indent: ctx.indent + infos.indent,
+          pre: ctx.pre
+        };
+        Array.prototype.slice.call(listeEl.childNodes || []).forEach(function (noeud) {
+          if (noeud.nodeType === 3) {
+            if (String(noeud.nodeValue || '').trim()) {
+              var itemsTexte = [];
+              ajouterRunTexteDoc(itemsTexte, noeud.nodeValue, ctxListe.etat, false);
+              cible.push(blocParagraphe(itemsTexte, '', ctxListe.align, ctxListe.indent, false, { numId: numId, ilvl: niveau }));
+            }
+            return;
+          }
+          if (noeud.nodeType !== 1) return;
+          var t = String(noeud.tagName || '').toUpperCase();
+          if (t === 'LI') traiterItemListe(noeud, ctxListe, cible, { numId: numId, ilvl: niveau });
+          else if (t === 'UL' || t === 'OL') traiterListe(noeud, ctxListe, cible, niveau + 1);
+          else traiterBloc(noeud, ctxListe, cible, { numId: numId, ilvl: niveau });
+        });
+      }
+      function traiterItemListe(li, ctx, cible, listeInfo) {
+        var infos = infosBloc(li, ctx.etat);
+        var ctxItem = {
+          etat: infos.etat,
+          align: infos.align || ctx.align,
+          indent: ctx.indent + infos.indent,
+          pre: ctx.pre
+        };
+        var avant = cible.length;
+        var items = [];
+        function vider() {
+          if (!items.length) return;
+          var propres = nettoyerItemsDoc(items);
+          items = [];
+          if (!propres.length) return;
+          cible.push(blocParagraphe(propres, '', ctxItem.align, ctxItem.indent, false, listeInfo));
+        }
+        Array.prototype.slice.call(li.childNodes || []).forEach(function (noeud) {
+          if (noeud.nodeType === 3) {
+            collecterInlineDoc(noeud, ctxItem.etat, items, gestionRels, ctxItem.pre);
+            return;
+          }
+          if (noeud.nodeType !== 1) return;
+          var t = String(noeud.tagName || '').toUpperCase();
+          if (!BALISES_BLOC[t]) {
+            collecterInlineDoc(noeud, ctxItem.etat, items, gestionRels, ctxItem.pre);
+            return;
+          }
+          vider();
+          if (t === 'UL' || t === 'OL') traiterListe(noeud, ctxItem, cible, listeInfo.ilvl + 1);
+          else if (t === 'LI') traiterItemListe(noeud, ctxItem, cible, listeInfo);
+          else traiterBloc(noeud, ctxItem, cible, listeInfo);
+        });
+        vider();
+        if (cible.length === avant) {
+          cible.push(blocParagraphe([], '', ctxItem.align, ctxItem.indent, false, listeInfo));
+        }
+      }
+      function creerTableXml(tableEl, ctx) {
+        var trs = [];
+        function collecterTr(parent) {
+          Array.prototype.slice.call(parent.children || []).forEach(function (enfant) {
+            var t = String(enfant.tagName || '').toUpperCase();
+            if (t === 'TR') trs.push(enfant);
+            else if (t === 'THEAD' || t === 'TBODY' || t === 'TFOOT') collecterTr(enfant);
+          });
+        }
+        collecterTr(tableEl);
+        var maxCols = 1;
+        var lignes = trs.map(function (tr) {
+          var cellules = [];
+          Array.prototype.slice.call(tr.children || []).forEach(function (cellEl) {
+            var t = String(cellEl.tagName || '').toUpperCase();
+            if (t !== 'TD' && t !== 'TH') return;
+            var colspan = parseInt(cellEl.getAttribute('colspan'), 10);
+            if (!isFinite(colspan) || colspan < 1) colspan = 1;
+            colspan = Math.min(colspan, 100);
+            var infosCell = infosBloc(cellEl, ctx.etat);
+            var etatCell = etatInlineDoc(infosCell.etat);
+            if (t === 'TH') etatCell.bold = true;
+            var ctxCell = {
+              etat: etatCell,
+              align: alignCssDoc(styleCssDoc(cellEl)['text-align']) || (t === 'TH' ? 'center' : '') || ctx.align,
+              indent: 0, pre: ctx.pre
+            };
+            var blocsCell = [];
+            traiterConteneur(cellEl, ctxCell, blocsCell, null);
+            if (!blocsCell.length) blocsCell.push(blocParagraphe([], '', '', 0, false, null));
+            cellules.push({ colspan: colspan, blocs: blocsCell, entete: t === 'TH' });
+          });
+          var total = cellules.reduce(function (somme, cellule) { return somme + cellule.colspan; }, 0);
+          if (total > maxCols) maxCols = total;
+          return cellules;
+        });
+        var largeurCol = Math.max(1200, Math.floor(9000 / maxCols));
+        var grid = '';
+        for (var i = 0; i < maxCols; i++) grid += '<w:gridCol w:w="' + largeurCol + '"/>';
+        var xml = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>' +
+          ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(function (cote) {
+            return '<w:' + cote + ' w:val="single" w:sz="4" w:space="0" w:color="auto"/>';
+          }).join('') + '</w:tblBorders></w:tblPr><w:tblGrid>' + grid + '</w:tblGrid>';
+        lignes.forEach(function (cellules) {
+          xml += '<w:tr>';
+          cellules.forEach(function (cellule) {
+            var contenu = cellule.blocs.map(blocXmlDoc).join('');
+            if (!contenu) contenu = '<w:p/>';
+            xml += '<w:tc><w:tcPr><w:tcW w:w="' + (largeurCol * cellule.colspan) + '" w:type="dxa"/>' +
+              (cellule.colspan > 1 ? '<w:gridSpan w:val="' + cellule.colspan + '"/>' : '') +
+              (cellule.entete ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>' : '') +
+              '</w:tcPr>' + contenu + '</w:tc>';
+          });
+          xml += '</w:tr>';
+        });
+        return xml + '</w:tbl>';
+      }
+      var blocs = [];
+      var etatInitial = etatInlineDoc(null);
+      traiterConteneur(racine, { etat: etatInitial, align: '', indent: 0, pre: false }, blocs, null);
+      if (!blocs.length) blocs.push(blocParagraphe([], '', '', 0, false, null));
+      var corpsXml = blocs.map(blocXmlDoc).join('');
+      var documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<w:document xmlns:w="' + W_NS + '" xmlns:r="' + R_NS + '"><w:body>' + corpsXml +
+        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>' +
+        '</w:body></w:document>';
+      var relsDoc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' +
+        gestionRels.liste.map(function (rel) {
+          return '<Relationship Id="' + rel.id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="' + escXmlDoc(rel.cible) + '" TargetMode="External"/>';
+        }).join('') + '</Relationships>';
+      var contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+        '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+        '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' +
+        '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
+        '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
+        '</Types>';
+      var relsRacine = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
+        '</Relationships>';
+      var titreDoc = String(titre || 'Document').replace(/\.[^/.]+$/, '') || 'Document';
+      var coreXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+        '<dc:title>' + escXmlDoc(titreDoc) + '</dc:title><dc:creator>GiveCloud</dc:creator><cp:lastModifiedBy>GiveCloud</cp:lastModifiedBy></cp:coreProperties>';
+      var appXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+        '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>GiveCloud</Application></Properties>';
+      var zip = new JSZip();
+      zip.file('[Content_Types].xml', contentTypes);
+      zip.file('_rels/.rels', relsRacine);
+      zip.file('word/document.xml', documentXml);
+      zip.file('word/styles.xml', xmlStylesDocx());
+      zip.file('word/numbering.xml', xmlNumberingDocx());
+      zip.file('word/_rels/document.xml.rels', relsDoc);
+      zip.file('docProps/core.xml', coreXml);
+      zip.file('docProps/app.xml', appXml);
+      return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    });
+  }
+  function nomFeuilleXlsxDoc(nom, index, utilises) {
+    var base = String(nom || '').replace(/[\[\]:*?\/\\]/g, ' ').replace(/\s+/g, ' ').trim();
+    base = base.replace(/^'+|'+$/g, '').slice(0, 31).trim();
+    if (!base) base = 'Sheet' + (index + 1);
+    var candidat = base;
+    var n = 2;
+    while (utilises[candidat.toLowerCase()]) {
+      var suffixe = ' (' + n + ')';
+      candidat = base.slice(0, Math.max(1, 31 - suffixe.length)) + suffixe;
+      n++;
+    }
+    utilises[candidat.toLowerCase()] = true;
+    return candidat;
+  }
+  function estNombreXlsxDoc(texte) {
+    return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(texte) && isFinite(Number(texte));
+  }
+  function xmlStylesXlsxDoc(defs) {
+    var polices = [{ bold: false, italic: false, underline: false }];
+    var indexPolice = { '000': 0 };
+    var xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
+    defs.forEach(function (def) {
+      var clePolice = (def.bold ? '1' : '0') + (def.italic ? '1' : '0') + (def.underline ? '1' : '0');
+      if (indexPolice[clePolice] === undefined) {
+        polices.push({ bold: def.bold, italic: def.italic, underline: def.underline });
+        indexPolice[clePolice] = polices.length - 1;
+      }
+      var alignXml = (def.align === 'center' || def.align === 'right') ? '<alignment horizontal="' + def.align + '"/>' : '';
+      xfs.push('<xf numFmtId="0" fontId="' + indexPolice[clePolice] + '" fillId="0" borderId="0" xfId="0" applyFont="1"' +
+        (alignXml ? ' applyAlignment="1"' : '') + '>' + alignXml + '</xf>');
+    });
+    var policesXml = polices.map(function (police) {
+      return '<font>' + (police.bold ? '<b/>' : '') + (police.italic ? '<i/>' : '') + (police.underline ? '<u/>' : '') +
+        '<sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>';
+    }).join('');
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="' + polices.length + '">' + policesXml + '</fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="' + xfs.length + '">' + xfs.join('') + '</cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+      '<dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleMedium4"/>' +
+      '</styleSheet>';
+  }
+  function decoderRefXlsxDoc(ref) {
+    var m = String(ref || '').trim().match(/^\$?([A-Za-z]{1,3})\$?(\d+)$/);
+    if (!m) return null;
+    var col = 0;
+    var lettres = m[1].toUpperCase();
+    for (var i = 0; i < lettres.length; i++) col = col * 26 + (lettres.charCodeAt(i) - 64);
+    return { r: parseInt(m[2], 10) - 1, c: col - 1 };
+  }
+  function normaliserNomFeuilleRefXlsx(nom) {
+    var s = String(nom == null ? '' : nom).trim();
+    if (s.length >= 2 && s.charAt(0) === "'" && s.charAt(s.length - 1) === "'") {
+      s = s.slice(1, -1).replace(/''/g, "'");
+    }
+    return s.trim();
+  }
+  function resoudreFeuilleRefXlsx(nom, feuilleCourante, feuilles, indexFeuilles) {
+    if (!nom) return feuilleCourante;
+    var propre = normaliserNomFeuilleRefXlsx(nom);
+    if (!propre) return feuilleCourante;
+    var idx = indexFeuilles[propre.toLowerCase()];
+    return idx === undefined ? null : feuilles[idx];
+  }
+  function valeurCelluleEvalXlsx(feuille, r, c, feuilles, indexFeuilles, pile) {
+    if (!feuille || r < 0 || c < 0) return { ok: true, nombre: null };
+    var ligne = feuille.grille[r];
+    var cellule = Array.isArray(ligne) ? ligne[c] : null;
+    if (!cellule || typeof cellule !== 'object') return { ok: true, nombre: null };
+    var f = typeof cellule.formula === 'string' ? cellule.formula.trim() : '';
+    if (f && f.charAt(0) === '=') {
+      var cle = feuille.index + ':' + r + ':' + c;
+      if (pile[cle]) return { ok: false };
+      pile[cle] = true;
+      var res = evaluerFormuleXlsx(f, feuille, feuilles, indexFeuilles, pile);
+      delete pile[cle];
+      if (!res.ok) return { ok: false };
+      return { ok: true, nombre: res.nombre };
+    }
+    var brut = cellule.value === undefined || cellule.value === null ? '' : String(cellule.value).trim();
+    if (!brut) return { ok: true, nombre: null };
+    var num = parseFloat(brut);
+    return isFinite(num) ? { ok: true, nombre: num } : { ok: true, nombre: null };
+  }
+  function evaluerArithmetiqueXlsxDoc(texte) {
+    var s = String(texte || '').replace(/\s+/g, '');
+    var pos = 0;
+    function lireNombre() {
+      var debut = pos;
+      while (pos < s.length && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+      if (pos < s.length && s.charAt(pos) === '.') {
+        pos++;
+        while (pos < s.length && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+      }
+      if (pos === debut) return null;
+      var n = parseFloat(s.slice(debut, pos));
+      return isFinite(n) ? n : null;
+    }
+    function apres(v) {
+      if (v === null) return null;
+      while (s.charAt(pos) === '%') { pos++; v /= 100; }
+      return v;
+    }
+    function facteur() {
+      var ch = s.charAt(pos);
+      if (ch === '+' || ch === '-') {
+        pos++;
+        var v = facteur();
+        if (v === null) return null;
+        return ch === '-' ? -v : v;
+      }
+      if (ch === '(') {
+        pos++;
+        var interieur = expression();
+        if (interieur === null || s.charAt(pos) !== ')') return null;
+        pos++;
+        return apres(interieur);
+      }
+      return apres(lireNombre());
+    }
+    function puissance() {
+      var base = facteur();
+      if (base === null) return null;
+      if (s.charAt(pos) === '^') {
+        pos++;
+        var exp = puissance();
+        if (exp === null) return null;
+        var r = Math.pow(base, exp);
+        return isFinite(r) ? r : null;
+      }
+      return base;
+    }
+    function terme() {
+      var v = puissance();
+      if (v === null) return null;
+      while (s.charAt(pos) === '*' || s.charAt(pos) === '/') {
+        var op = s.charAt(pos++);
+        var b = puissance();
+        if (b === null) return null;
+        if (op === '*') v *= b;
+        else {
+          if (b === 0) return null;
+          v /= b;
+        }
+        if (!isFinite(v)) return null;
+      }
+      return v;
+    }
+    function expression() {
+      var v = terme();
+      if (v === null) return null;
+      while (s.charAt(pos) === '+' || s.charAt(pos) === '-') {
+        var op = s.charAt(pos++);
+        var b = terme();
+        if (b === null) return null;
+        v = op === '+' ? v + b : v - b;
+        if (!isFinite(v)) return null;
+      }
+      return v;
+    }
+    if (!s) return null;
+    var resultat = expression();
+    if (resultat === null || pos !== s.length || !isFinite(resultat)) return null;
+    return resultat;
+  }
+  function evaluerFormuleXlsx(formule, feuilleCourante, feuilles, indexFeuilles, pile) {
+    try {
+      var expr = String(formule == null ? '' : formule).trim();
+      if (expr.charAt(0) === '=') expr = expr.slice(1).trim();
+      if (!expr) return { ok: false };
+      var echec = false;
+      var regexFonction = /\b(SUM|AVERAGE)\s*\(([^()]*)\)/i;
+      var tours = 0;
+      while (!echec && regexFonction.test(expr) && tours++ < 30) {
+        expr = expr.replace(regexFonction, function (tout, nomFonction, args) {
+          var total = 0;
+          var compte = 0;
+          var morceaux = String(args || '').split(',');
+          for (var i = 0; i < morceaux.length; i++) {
+            var arg = morceaux[i].trim();
+            if (!arg) { echec = true; return tout; }
+            var mRange = arg.match(/^(?:(?:'((?:[^']|'')+)'|([^!]+))!)?\$?([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)$/);
+            if (mRange) {
+              var feuilleCible = resoudreFeuilleRefXlsx(mRange[1] !== undefined ? mRange[1] : mRange[2], feuilleCourante, feuilles, indexFeuilles);
+              var refDebut = decoderRefXlsxDoc('$' + mRange[3] + '$' + mRange[4]);
+              var refFin = decoderRefXlsxDoc('$' + mRange[5] + '$' + mRange[6]);
+              if (!feuilleCible || !refDebut || !refFin) { echec = true; return tout; }
+              for (var rr = Math.min(refDebut.r, refFin.r); rr <= Math.max(refDebut.r, refFin.r); rr++) {
+                for (var cc = Math.min(refDebut.c, refFin.c); cc <= Math.max(refDebut.c, refFin.c); cc++) {
+                  var vCell = valeurCelluleEvalXlsx(feuilleCible, rr, cc, feuilles, indexFeuilles, pile);
+                  if (!vCell.ok) { echec = true; return tout; }
+                  if (vCell.nombre !== null) { total += vCell.nombre; compte++; }
+                }
+              }
+              continue;
+            }
+            var mCell = arg.match(/^(?:(?:'((?:[^']|'')+)'|([^!]+))!)?(\$?[A-Za-z]{1,3}\$?\d+)$/);
+            if (mCell) {
+              var feuilleCell = resoudreFeuilleRefXlsx(mCell[1] !== undefined ? mCell[1] : mCell[2], feuilleCourante, feuilles, indexFeuilles);
+              var refCell = decoderRefXlsxDoc(mCell[3]);
+              if (!feuilleCell || !refCell) { echec = true; return tout; }
+              var vCell2 = valeurCelluleEvalXlsx(feuilleCell, refCell.r, refCell.c, feuilles, indexFeuilles, pile);
+              if (!vCell2.ok) { echec = true; return tout; }
+              if (vCell2.nombre !== null) { total += vCell2.nombre; compte++; }
+              continue;
+            }
+            if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(arg)) {
+              total += parseFloat(arg);
+              compte++;
+              continue;
+            }
+            echec = true;
+            return tout;
+          }
+          var resultatFonction = /^AVERAGE$/i.test(nomFonction) ? (compte ? total / compte : 0) : total;
+          return '(' + String(resultatFonction) + ')';
+        });
+      }
+      if (echec) return { ok: false };
+      var regexRefFeuille = /(^|[^A-Za-z0-9_])(?:'((?:[^']|'')+)'|([A-Za-z0-9_.\u00C0-\u017F ]+))!(\$?[A-Za-z]{1,3}\$?\d+)(?![A-Za-z0-9_])/g;
+      expr = expr.replace(regexRefFeuille, function (tout, prefixe, nomQuote, nomSimple, ref) {
+        if (echec) return tout;
+        var feuille = resoudreFeuilleRefXlsx(nomQuote !== undefined ? nomQuote : nomSimple, feuilleCourante, feuilles, indexFeuilles);
+        var refCell = decoderRefXlsxDoc(ref);
+        if (!feuille || !refCell) { echec = true; return tout; }
+        var v = valeurCelluleEvalXlsx(feuille, refCell.r, refCell.c, feuilles, indexFeuilles, pile);
+        if (!v.ok) { echec = true; return tout; }
+        return prefixe + (v.nombre === null ? '0' : String(v.nombre));
+      });
+      if (echec) return { ok: false };
+      var regexRef = /(^|[^A-Za-z0-9_])(\$?[A-Za-z]{1,3}\$?\d+)(?![A-Za-z0-9_])/g;
+      expr = expr.replace(regexRef, function (tout, prefixe, ref) {
+        if (echec) return tout;
+        var refCell = decoderRefXlsxDoc(ref);
+        if (!refCell) { echec = true; return tout; }
+        var v = valeurCelluleEvalXlsx(feuilleCourante, refCell.r, refCell.c, feuilles, indexFeuilles, pile);
+        if (!v.ok) { echec = true; return tout; }
+        return prefixe + (v.nombre === null ? '0' : String(v.nombre));
+      });
+      if (echec) return { ok: false };
+      if (!/^[0-9+\-*/().%\s^]+$/.test(expr)) return { ok: false };
+      var resultat = evaluerArithmetiqueXlsxDoc(expr);
+      if (resultat === null || !isFinite(resultat)) return { ok: false };
+      return { ok: true, nombre: resultat };
+    } catch (e) {
+      return { ok: false };
+    }
+  }
+  function convertirClasseurEnXlsx(workbook, nom) {
+    var source = workbook && typeof workbook === 'object' ? workbook : {};
+    var feuillesSource = Array.isArray(source.sheets) && source.sheets.length
+      ? source.sheets
+      : [{ name: source.name || 'Sheet1', rows: source.rows, cols: source.cols, data: source.data }];
+    var feuillesEval = feuillesSource.map(function (feuilleSrc, index) {
+      var f = feuilleSrc && typeof feuilleSrc === 'object' ? feuilleSrc : {};
+      var grilleEval = Array.isArray(f.data) ? f.data : [];
+      var nomEval = String(f.name || ('Sheet' + (index + 1))).trim() || ('Sheet' + (index + 1));
+      return { nom: nomEval, grille: grilleEval, index: index };
+    });
+    var indexFeuillesEval = {};
+    feuillesEval.forEach(function (fe) {
+      var cle = fe.nom.toLowerCase();
+      if (indexFeuillesEval[cle] === undefined) indexFeuillesEval[cle] = fe.index;
+    });
+    return chargerXLSX().then(function (XLSX) {
+      var wb = XLSX.utils.book_new();
+      var utilises = {};
+      var stylesDefs = [];
+      var stylesParCle = {};
+      var stylesFeuilles = [];
+      var nomsFeuilles = [];
+      feuillesSource.forEach(function (feuilleSrc, indexFeuille) {
+        var f = feuilleSrc && typeof feuilleSrc === 'object' ? feuilleSrc : {};
+        var grille = Array.isArray(f.data) ? f.data : [];
+        var ws = {};
+        var stylesCellules = {};
+        var maxR = -1, maxC = -1;
+        for (var r = 0; r < grille.length; r++) {
+          var ligne = Array.isArray(grille[r]) ? grille[r] : [];
+          for (var c = 0; c < ligne.length; c++) {
+            var cellule = ligne[c] && typeof ligne[c] === 'object' ? ligne[c] : {};
+            var valeur = cellule.value === undefined || cellule.value === null ? '' : String(cellule.value);
+            var formule = typeof cellule.formula === 'string' ? cellule.formula.trim() : '';
+            if (!formule && !valeur) continue;
+            var addr = XLSX.utils.encode_cell({ r: r, c: c });
+            var obj = {};
+            if (formule && formule.charAt(0) === '=') {
+              var expr = formule.slice(1).trim();
+              if (expr) {
+                obj.f = expr;
+                var pileFormule = {};
+                pileFormule[indexFeuille + ':' + r + ':' + c] = true;
+                var evalFormule = evaluerFormuleXlsx(formule, feuillesEval[indexFeuille], feuillesEval, indexFeuillesEval, pileFormule);
+                if (evalFormule.ok && isFinite(evalFormule.nombre)) {
+                  obj.t = 'n';
+                  obj.v = evalFormule.nombre;
+                } else {
+                  var cacheTexte = valeur.trim();
+                  if (cacheTexte && cacheTexte !== '#ERR' && estNombreXlsxDoc(cacheTexte)) { obj.t = 'n'; obj.v = Number(cacheTexte); }
+                  else if (cacheTexte === 'TRUE' || cacheTexte === 'FALSE') { obj.t = 'b'; obj.v = cacheTexte === 'TRUE'; }
+                  else if (cacheTexte && cacheTexte !== '#ERR') { obj.t = 'str'; obj.v = valeur; }
+                  else { obj.t = 'str'; obj.v = ''; }
+                }
+              }
+            }
+            if (!obj.f) {
+              if (valeur === '') continue;
+              var texte = valeur.trim();
+              if (texte === 'TRUE' || texte === 'FALSE') { obj.t = 'b'; obj.v = texte === 'TRUE'; }
+              else if (estNombreXlsxDoc(texte)) { obj.t = 'n'; obj.v = Number(texte); }
+              else { obj.t = 's'; obj.v = valeur; }
+            }
+            ws[addr] = obj;
+            if (r > maxR) maxR = r;
+            if (c > maxC) maxC = c;
+            var align = (cellule.align === 'center' || cellule.align === 'right') ? cellule.align : 'left';
+            var gras = !!cellule.bold, italique = !!cellule.italic, souligne = !!cellule.underline;
+            if (gras || italique || souligne || align !== 'left') {
+              var cleStyle = (gras ? '1' : '0') + (italique ? '1' : '0') + (souligne ? '1' : '0') + '|' + align;
+              if (stylesParCle[cleStyle] === undefined) {
+                stylesDefs.push({ bold: gras, italic: italique, underline: souligne, align: align });
+                stylesParCle[cleStyle] = stylesDefs.length;
+              }
+              stylesCellules[addr] = stylesParCle[cleStyle];
+            }
+          }
+        }
+        if (maxR < 0) ws['!ref'] = 'A1:A1';
+        else ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } });
+        var nomFeuille = nomFeuilleXlsxDoc(f.name, indexFeuille, utilises);
+        XLSX.utils.book_append_sheet(wb, ws, nomFeuille);
+        stylesFeuilles.push(stylesCellules);
+        nomsFeuilles.push(nomFeuille);
+      });
+      var actif = parseInt(source.active, 10);
+      if (isFinite(actif) && actif >= 0 && actif < nomsFeuilles.length) {
+        wb.Workbook = wb.Workbook || {};
+        wb.Workbook.Views = [{ activeTab: actif }];
+      }
+      var brut = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      var octetsBrut = brut instanceof Uint8Array ? brut : new Uint8Array(brut);
+      if (!stylesDefs.length) return octetsBrut;
+      return chargerJSZip().then(function (JSZip) {
+        return JSZip.loadAsync(octetsBrut);
+      }).then(function (zip) {
+        zip.file('xl/styles.xml', xmlStylesXlsxDoc(stylesDefs));
+        return Promise.all(stylesFeuilles.map(function (map, index) {
+          var chemin = 'xl/worksheets/sheet' + (index + 1) + '.xml';
+          var fichier = zip.file(chemin);
+          if (!fichier) return Promise.resolve();
+          return fichier.async('string').then(function (xml) {
+            var patche = xml.replace(/<c r="([A-Z]+\d+)"([^>]*?)(\/?)>/g, function (tout, ref, attrs, fermeture) {
+              var idx = map[ref];
+              if (idx === undefined) return tout;
+              var attrsPropres = attrs.replace(/\s+s="[^"]*"/g, '');
+              return '<c r="' + ref + '" s="' + idx + '"' + attrsPropres + fermeture + '>';
+            });
+            zip.file(chemin, patche);
+          });
+        })).then(function () {
+          return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+        });
+      });
+    });
+  }
+
   // ── Ouverture dans MarianSpace (handshake postMessage) ──
   function appMarianSpace(nom, mime) {
     var t = typeDocument(nom, mime);
@@ -1902,9 +2919,10 @@
       }, 500);
     });
   }
-  function ouvrirMarianSpace(nom, mime) {
+  function ouvrirMarianSpace(nom, mime, options) {
     var app = appMarianSpace(nom, mime);
     if (!app) return null;
+    var opts = options && typeof options === 'object' ? options : {};
     var fenetre = null;
     try {
       fenetre = window.open(urlMarianSpace(app), '_blank');
@@ -1923,6 +2941,72 @@
     }
     var resultat = { app: app, fenetre: fenetre };
     var pret = attendreMessageMarianSpace(fenetre, app, 'marian-space:ready', nomMarianSpace(app) + ' n’a pas répondu (délai dépassé).');
+    var ferme = false;
+    var enregistrementEnCours = Promise.resolve();
+    function repondreSauvegarde(id, ok, infos) {
+      var message = { type: 'givecloud:save-result', app: app, id: id || '', ok: Boolean(ok) };
+      if (infos) {
+        Object.keys(infos).forEach(function (cle) { message[cle] = infos[cle]; });
+      }
+      try {
+        fenetre.postMessage(message, MARIANSPACE_ORIGIN);
+      } catch (e) { /* fenêtre déjà fermée */ }
+    }
+    function traiterSauvegarde(donnees) {
+      if (typeof opts.onEnregistrer !== 'function') {
+        repondreSauvegarde(donnees.id, false, { error: 'Enregistrement dans GiveCloud indisponible.' });
+        return Promise.resolve();
+      }
+      var conversion;
+      try {
+        conversion = app === 'writer'
+          ? convertirHtmlEnDocx(donnees.html, donnees.title || nom)
+          : convertirClasseurEnXlsx(donnees.workbook, donnees.name || nom);
+      } catch (e) {
+        repondreSauvegarde(donnees.id, false, { error: (e && e.message) || 'Conversion impossible.' });
+        return Promise.resolve();
+      }
+      return conversion.then(function (octets) {
+        return Promise.resolve(opts.onEnregistrer(octets, {
+          app: app,
+          nom: donnees.name || nom,
+          taille: octets.length
+        })).then(function (reponse) {
+          repondreSauvegarde(donnees.id, true, {
+            taille: octets.length,
+            fichier: reponse && reponse.fichier ? reponse.fichier : null
+          });
+        });
+      }).catch(function (err) {
+        repondreSauvegarde(donnees.id, false, { error: (err && err.message) || 'Enregistrement impossible.' });
+      });
+    }
+    function surMessageSauvegarde(event) {
+      if (ferme) return;
+      if (!event || event.origin !== MARIANSPACE_ORIGIN) return;
+      if (event.source !== fenetre) return;
+      var d = event.data;
+      if (!d || typeof d !== 'object') return;
+      var typeAttendu = app === 'writer' ? 'givecloud:save-document' : 'givecloud:save-data';
+      if (d.type !== typeAttendu) return;
+      if (d.app && d.app !== app) return;
+      enregistrementEnCours = enregistrementEnCours.then(function () {
+        return traiterSauvegarde(d);
+      });
+    }
+    var verifFermeture = setInterval(function () {
+      var fermee = false;
+      try { fermee = fenetre.closed; } catch (e) { fermee = true; }
+      if (fermee) nettoyer();
+    }, 700);
+    function nettoyer() {
+      if (ferme) return;
+      ferme = true;
+      window.removeEventListener('message', surMessageSauvegarde);
+      clearInterval(verifFermeture);
+    }
+    window.addEventListener('message', surMessageSauvegarde);
+    resultat.fermer = nettoyer;
     resultat.envoyer = function (octets, nomFichier, mimeFichier) {
       return pret.then(function () {
         var conversion = app === 'writer'
@@ -1934,6 +3018,7 @@
             charge = {
               type: 'givecloud:open-document',
               app: 'writer',
+              readOnly: Boolean(opts.lectureSeule),
               name: nomFichier || nom,
               title: resultatConversion.title,
               html: resultatConversion.html
@@ -1942,6 +3027,7 @@
             charge = {
               type: 'givecloud:open-data',
               app: 'data',
+              readOnly: Boolean(opts.lectureSeule),
               name: nomFichier || nom,
               workbook: resultatConversion
             };
@@ -2005,6 +3091,8 @@
     nomMarianSpace: nomMarianSpace,
     ouvrirMarianSpace: ouvrirMarianSpace,
     convertirWordEnHtml: convertirWordEnHtml,
-    convertirExcelPourMarianSpace: convertirExcelPourMarianSpace
+    convertirExcelPourMarianSpace: convertirExcelPourMarianSpace,
+    convertirHtmlEnDocx: convertirHtmlEnDocx,
+    convertirClasseurEnXlsx: convertirClasseurEnXlsx
   };
 })();
