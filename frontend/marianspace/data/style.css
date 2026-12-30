@@ -326,6 +326,16 @@ body {
     color: var(--text-secondary);
 }
 
+.official-link {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.official-link:hover {
+    text-decoration: underline;
+}
+
 .toast {
     position: fixed;
     bottom: 42px;

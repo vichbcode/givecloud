@@ -1132,6 +1132,10 @@ for (const ressourceMarian of ['/marianspace/writer/app.js', '/marianspace/write
   verifie(`MarianSpace local : ${ressourceMarian} servi (200)`, r.status === 200, String(r.status));
 }
 verifie('MarianSpace local : origine = location.origin et chemin /marianspace/', docsJsTexte.includes('window.GC_MARIANSPACE_ORIGIN || window.location.origin') && docsJsTexte.includes("var MARIANSPACE_CHEMIN = '/marianspace/'"));
+verifie('MarianSpace local : lien vers le site officiel en bas de page', htmlMarianWriter.includes('https://killx95.github.io/mspace/') && htmlMarianData.includes('https://killx95.github.io/mspace/') && htmlMarianWriter.includes('Site officiel MarianSpace') && htmlMarianData.includes('Site officiel MarianSpace') && htmlMarianWriter.includes('target="_blank" rel="noopener noreferrer"') && htmlMarianData.includes('target="_blank" rel="noopener noreferrer"'));
+const cssMarianWriter = await (await fetch(BASE + '/marianspace/writer/style.css')).text();
+const cssMarianData = await (await fetch(BASE + '/marianspace/data/style.css')).text();
+verifie('MarianSpace local : lien officiel stylé', cssMarianWriter.includes('.official-link') && cssMarianData.includes('.official-link'));
 const partageWord = await fetch(BASE + '/api/shares', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', cookie },
