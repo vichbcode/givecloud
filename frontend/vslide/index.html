@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; frame-src https://www.youtube.com https://player.vimeo.com https://drive.google.com; child-src blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a73e8'/%3E%3Cpath d='M9 8h4l3 11 3-11h4l-5 16h-4z' fill='white'/%3E%3C/svg%3E">
+  <title>VSlide — Présentations</title>
+  <link rel="stylesheet" href="/vendor/fonts/fonts.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="vs">
+  <div class="vs-bandeau-lecture" id="vs-bandeau-lecture" hidden></div>
+
+  <header class="vs-entete">
+    <div class="vs-logo" title="VSlide">V</div>
+    <div class="vs-titre-zone">
+      <input type="text" id="vs-titre" value="Présentation sans titre" maxlength="200" spellcheck="false" aria-label="Titre de la présentation">
+      <div class="vs-sous-titre" id="vs-sous-titre"><span class="point-etat"></span><span id="vs-etat-texte">Enregistré localement</span></div>
+    </div>
+    <nav class="vs-menus" id="vs-menus" aria-label="Menus"></nav>
+    <div class="vs-entete-droite">
+      <button type="button" class="vs-btn vs-btn-plat vs-btn-petit" id="vs-btn-enregistrer" title="Enregistrer (Ctrl+S)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+        <span class="libelle-btn">Enregistrer</span>
+      </button>
+      <button type="button" class="vs-btn vs-btn-bleu" id="vs-btn-presenter" title="Lancer la présentation">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        <span class="libelle-btn">Présenter</span>
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+      </button>
+      <button type="button" class="vs-btn vs-btn-plat" id="vs-btn-partager" title="Exporter" aria-label="Exporter">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>
+      </button>
+      <div class="vs-avatar" id="vs-avatar" title="Compte">M</div>
+    </div>
+  </header>
+
+  <div class="vs-barre-outils" id="vs-barre-outils" role="toolbar" aria-label="Barre d'outils"></div>
+
+  <div class="vs-corps">
+    <aside class="vs-filmstrip" id="vs-filmstrip" aria-label="Diapositives">
+      <div class="vs-filmstrip-entete">
+        <span id="vs-filmstrip-titre">Diapositives</span>
+        <button type="button" id="vs-filmstrip-fermer" title="Masquer le volet des diapositives" aria-label="Masquer les diapositives">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+      </div>
+      <div class="vs-filmstrip-liste" id="vs-filmstrip-liste"></div>
+    </aside>
+
+    <main class="vs-travail">
+      <div class="vs-zone-canvas" id="vs-zone-canvas">
+        <div class="vs-scene" id="vs-scene">
+          <div class="vs-diapositive-active" id="vs-diapositive-active"></div>
+        </div>
+        <div class="vs-statut">
+          <button type="button" id="vs-filmstrip-ouvrir" title="Afficher le volet des diapositives" aria-label="Afficher les diapositives">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
+          <button type="button" id="vs-zoom-moins" title="Zoom arrière">−</button>
+          <span class="compteur" id="vs-compteur">1 / 1</span>
+          <button type="button" id="vs-zoom-plus" title="Zoom avant">+</button>
+          <button type="button" id="vs-inspecteur-ouvrir" title="Afficher le format" aria-label="Afficher l'inspecteur">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="vs-notes">
+        <label for="vs-notes-champ">Notes du présentateur</label>
+        <textarea id="vs-notes-champ" placeholder="Ajouter des notes pour cette diapositive…" spellcheck="true"></textarea>
+      </div>
+    </main>
+
+    <aside class="vs-inspecteur" id="vs-inspecteur" aria-label="Inspecteur de format">
+      <div class="vs-inspecteur-entete">
+        <h3 id="vs-inspecteur-titre">Format de la diapositive</h3>
+        <button type="button" id="vs-inspecteur-fermer" title="Fermer" aria-label="Fermer l'inspecteur">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="vs-onglets" id="vs-onglets"></div>
+      <div class="vs-inspecteur-corps" id="vs-inspecteur-corps"></div>
+    </aside>
+  </div>
+
+  <div id="vs-modales"></div>
+  <div class="vs-toasts" id="vs-toasts" aria-live="polite"></div>
+  <div class="vs-impression" id="vs-impression"></div>
+
+  <input type="file" id="vs-fichier-image" accept="image/*" hidden>
+  <input type="file" id="vs-fichier-import" accept=".pptx,.pptm,.odp,.txt,.json,.vslide,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation" hidden>
+  <input type="file" id="vs-fichier-media" accept="audio/*,video/*" hidden>
+
+  <script src="/vendor/doc/jszip.min.js"></script>
+  <script src="/marianspace/fonts.js"></script>
+  <script src="modele.js"></script>
+  <script src="rendu.js"></script>
+  <script src="pptx.js"></script>
+  <script src="app-noyau.js"></script>
+  <script src="app-etat.js"></script>
+  <script src="app-ui.js"></script>
+  <script src="app-inspecteur.js"></script>
+  <script src="app-interactions.js"></script>
+  <script src="app-commandes.js"></script>
+  <script src="app-presentation.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
